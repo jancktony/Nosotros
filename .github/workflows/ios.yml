@@ -1,8 +1,6 @@
 name: Compilar compañero iOS sin firma
 on:
-  push:
-    branches: [main, ci/ios-automatico]
-    paths: ['ios/**', 'app/build.gradle.kts', '.github/workflows/ios.yml']
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: write
