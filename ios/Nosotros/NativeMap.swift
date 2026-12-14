@@ -35,6 +35,7 @@ private final class PersonPin: NSObject,MKAnnotation {
     init(id:String,title:String,coordinate:CLLocationCoordinate2D,avatar:String="",together:Bool=false) {self.id=id;self.title=title;self.coordinate=coordinate;self.avatar=avatar;self.together=together}
 }
 struct NativeMap: UIViewRepresentable {
+    @AppStorage("native-theme") private var theme="Rosa original"
     let members: [NativeMember]
     let places: [NativePlace]
     let together: Bool
@@ -42,6 +43,7 @@ struct NativeMap: UIViewRepresentable {
     let satellite: Bool
     var focus: CLLocationCoordinate2D?
     var route: MKRoute?
+    var historyPath:String=""
     var pick: Bool=false
     var onPick: ((CLLocationCoordinate2D)->Void)?
     var onGesture: ()->Void={}
@@ -56,7 +58,7 @@ struct NativeMap: UIViewRepresentable {
         if map.mapType != type {map.mapType=type}
         if c.pitch != threeD {c.pitch=threeD;let camera=map.camera.copy() as! MKMapCamera;camera.pitch=threeD ? 55 : 0;map.setCamera(camera,animated:true)}
         let valid=members.filter(\.hasLocation)
-        let key=valid.map {"\($0.id):\($0.lat):\($0.lng):\($0.avatar.hashValue)"}.joined()+places.map {"\($0.id):\($0.lat):\($0.lng):\($0.title)"}.joined()+String(together)
+        let key=valid.map {"\($0.id):\($0.lat):\($0.lng):\($0.avatar.hashValue)"}.joined()+places.map {"\($0.id):\($0.lat):\($0.lng):\($0.title)"}.joined()+String(together)+theme
         if c.key != key {
             c.key=key;map.removeAnnotations(map.annotations)
             var joined=false
@@ -70,16 +72,20 @@ struct NativeMap: UIViewRepresentable {
             if !c.initialFit,!valid.isEmpty {c.initialFit=true;map.showAnnotations(map.annotations.filter {($0 as? PersonPin)?.id.hasPrefix("place:") == false},animated:false)}
         }
         if let point=focus,c.focus?.latitude != point.latitude || c.focus?.longitude != point.longitude {c.focus=point;map.setCenter(point,animated:true)}
+        if historyPath != c.historyPath {
+            c.historyPath=historyPath
+            if route==nil {map.removeOverlays(map.overlays);let coordinates=NativeContract.decodePath(historyPath).map {CLLocationCoordinate2D(latitude:$0.0,longitude:$0.1)};if coordinates.count>1 {let line=MKPolyline(coordinates:coordinates,count:coordinates.count);map.addOverlay(line);map.setVisibleMapRect(line.boundingMapRect,edgePadding:UIEdgeInsets(top:40,left:30,bottom:50,right:30),animated:false)}}
+        }
         if route !== c.route {c.route=route;map.removeOverlays(map.overlays);if let route {map.addOverlay(route.polyline);map.setVisibleMapRect(route.polyline.boundingMapRect,edgePadding:UIEdgeInsets(top:130,left:35,bottom:220,right:35),animated:true)}}
     }
     final class Coordinator:NSObject,MKMapViewDelegate {
-        var parent:NativeMap;weak var map:MKMapView?;var key="";var initialFit=false;var pitch=false;var focus:CLLocationCoordinate2D?;var route:MKRoute?
+        var parent:NativeMap;weak var map:MKMapView?;var key="";var initialFit=false;var pitch=false;var focus:CLLocationCoordinate2D?;var route:MKRoute?;var historyPath=""
         init(_ parent:NativeMap){self.parent=parent}
         @objc func pickPoint(_ gesture:UILongPressGestureRecognizer) {guard parent.pick,gesture.state == .began,let map else{return};parent.onPick?(map.convert(gesture.location(in:map),toCoordinateFrom:map))}
         func mapView(_ mapView:MKMapView,regionWillChangeAnimated animated:Bool) {if mapView.subviews.first?.gestureRecognizers?.contains(where:{$0.state == .began || $0.state == .changed})==true {parent.onGesture()}}
         func mapView(_ mapView:MKMapView,viewFor annotation:MKAnnotation)->MKAnnotationView? {
             guard let pin=annotation as? PersonPin else{return nil}
-            let view=MKMarkerAnnotationView(annotation:annotation,reuseIdentifier:nil);view.canShowCallout=true;view.markerTintColor=UIColor.systemPink
+            let view=MKMarkerAnnotationView(annotation:annotation,reuseIdentifier:nil);view.canShowCallout=true;view.markerTintColor=UIColor(NativePalette.named(parent.theme).accent)
             if pin.id.hasPrefix("place:") {view.glyphImage=UIImage(systemName:"mappin");view.titleVisibility = .visible}
             else {view.glyphText=pin.together ? "♡" : String(pin.title?.prefix(1) ?? "?");view.displayPriority = .required
                 if pin.avatar.count<=90000,let data=Data(base64Encoded:pin.avatar.components(separatedBy:",").last ?? ""),let image=UIImage(data:data) {let iv=UIImageView(image:image);iv.frame=CGRect(x:0,y:0,width:48,height:48);iv.contentMode = .scaleAspectFill;iv.layer.cornerRadius=24;iv.clipsToBounds=true;view.detailCalloutAccessoryView=iv}

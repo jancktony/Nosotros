@@ -10,13 +10,14 @@ struct NativeMember: Identifiable {
     var coordinate: CLLocationCoordinate2D { .init(latitude:lat,longitude:lng) }
     var hasLocation: Bool { at > 0 && lat.isFinite && lng.isFinite && abs(lat)<=90 && abs(lng)<=180 && (lat != 0 || lng != 0) && pausedUntil < NativeStore.now }
     init(_ doc: DocumentSnapshot) {
-        let d=doc.data() ?? [:]; id=doc.documentID; name=d["name"] as? String ?? ""; lat=(d["lat"] as? NSNumber)?.doubleValue ?? 0; lng=(d["lng"] as? NSNumber)?.doubleValue ?? 0; accuracy=(d["acc"] as? NSNumber)?.doubleValue ?? 0
+        let d=doc.data() ?? [:]; id=doc.documentID; name=d["name"] as? String ?? ""; lat=(d["lat"] as? NSNumber)?.doubleValue ?? 0; lng=(d["lng"] as? NSNumber)?.doubleValue ?? 0; accuracy=(d["acc"] as? NSNumber)?.doubleValue ?? 0; if !accuracy.isFinite || accuracy<0 || accuracy>100000 {accuracy=0}
         at=(d["updatedAt"] as? NSNumber)?.int64Value ?? 0; locationAt=(d["locationAt"] as? NSNumber)?.int64Value ?? at
-        battery=(d["battery"] as? NSNumber)?.intValue ?? -1; charging=d["charging"] as? Bool ?? false; place=d["placeName"] as? String ?? ""; mode=d["mode"] as? String ?? "UNKNOWN"; speed=(d["speedKmh"] as? NSNumber)?.doubleValue ?? 0; avatar=d["avatar"] as? String ?? ""; find=d["findPhoneEnabled"] as? Bool ?? false; pausedUntil=(d["pausedUntil"] as? NSNumber)?.int64Value ?? 0
+        battery=(d["battery"] as? NSNumber)?.intValue ?? -1;if !(-1...100).contains(battery) {battery = -1}; charging=d["charging"] as? Bool ?? false; place=d["placeName"] as? String ?? ""; mode=d["mode"] as? String ?? "UNKNOWN"; speed=(d["speedKmh"] as? NSNumber)?.doubleValue ?? 0;if !speed.isFinite || speed<0 || speed>500 {speed=0}; avatar=d["avatar"] as? String ?? ""; find=d["findPhoneEnabled"] as? Bool ?? false; pausedUntil=(d["pausedUntil"] as? NSNumber)?.int64Value ?? 0
     }
 }
 struct NativePlace: Identifiable {
     var id: String; var owner: String; var address: String; var city: String; var name: String; var lat: Double; var lng: Double; var radius: Double
+    var valid:Bool {lat.isFinite && lng.isFinite && abs(lat)<=90 && abs(lng)<=180 && radius.isFinite && radius>0 && radius<=10000}
     var title: String { NativeContract.placeName(address:address,city:city,fallback:name) }
     var coordinate: CLLocationCoordinate2D { .init(latitude:lat,longitude:lng) }
     init(id:String,owner:String,address:String,city:String,name:String,lat:Double,lng:Double,radius:Double) {self.id=id;self.owner=owner;self.address=address;self.city=city;self.name=name;self.lat=lat;self.lng=lng;self.radius=radius}
@@ -42,6 +43,7 @@ struct NativeFeature: Identifiable {
     @Published var photos: [NativeRecord] = []
     @Published var notes: [NativeRecord] = []
     @Published var requests: [NativeRecord] = []
+    @Published var journeys: [NativeRecord] = []
     @Published var releases: [NativeRecord] = []
     @Published var activity: [String:[String:Any]] = [:]
     @Published var ringing = false
@@ -53,6 +55,7 @@ struct NativeFeature: Identifiable {
     private var listeners: [ListenerRegistration] = []
     private var noteListener: ListenerRegistration?
     private var activityListener: ListenerRegistration?
+    private var journeyListener: ListenerRegistration?
     private var adminListeners: [ListenerRegistration] = []
     private var featureSignature = ""
     private var generation = UUID()
@@ -77,7 +80,7 @@ struct NativeFeature: Identifiable {
     }
     private func clear() {
         onSessionLost?(); generation=UUID(); listeners.forEach {$0.remove()}; listeners=[]
-        noteListener?.remove();noteListener=nil;activityListener?.remove();activityListener=nil;adminListeners.forEach {$0.remove()};adminListeners=[]
+        noteListener?.remove();noteListener=nil;activityListener?.remove();activityListener=nil;journeyListener?.remove();journeyListener=nil;journeys=[];adminListeners.forEach {$0.remove()};adminListeners=[]
         pairID=nil;pair=[:];members=[];places=[];events=[];trips=[];visits=[];photos=[];notes=[];requests=[];releases=[];activity=[:];featureSignature="";seenEvents=[];eventBaseline=false;ready=false
     }
     private func session(_ candidate: User?) async {
@@ -132,7 +135,7 @@ struct NativeFeature: Identifiable {
             self.pair=d.data() ?? [:];self.syncFeatureListeners();self.onPairChanged?()
         }})
         listeners.append(ref.collection("members").addSnapshotListener { [weak self] s,e in Task { @MainActor in guard let self,self.uid==actor,self.pairID==id else{return};if e==nil {self.members=s?.documents.map(NativeMember.init) ?? []} }})
-        listeners.append(ref.collection("places").addSnapshotListener { [weak self] s,e in Task { @MainActor in guard let self,self.uid==actor,self.pairID==id else{return};if e==nil {self.places=s?.documents.map(NativePlace.init) ?? [];self.onPairChanged?()} }})
+        listeners.append(ref.collection("places").addSnapshotListener { [weak self] s,e in Task { @MainActor in guard let self,self.uid==actor,self.pairID==id else{return};if e==nil {self.places=s?.documents.map(NativePlace.init).filter(\.valid) ?? [];self.onPairChanged?()} }})
         for (name,field,count) in [("events","at",100),("trips","start",60),("visits","start",60),("photos","at",40)] {
             listeners.append(ref.collection(name).order(by:field,descending:true).limit(to:count).addSnapshotListener { [weak self] s,e in Task { @MainActor in
                 guard let self,self.uid==actor,self.pairID==id,e==nil else{return};let records=s?.documents.map(NativeRecord.init) ?? []
@@ -160,6 +163,8 @@ struct NativeFeature: Identifiable {
         noteListener?.remove();noteListener=nil;notes=[];activityListener?.remove();activityListener=nil;activity=[:]
         let actor=uid, pid=pairID
         if enabled("voiceNotes") {noteListener=root.collection("voiceNotes").order(by:"createdAt",descending:true).limit(to:30).addSnapshotListener { [weak self] s,e in Task { @MainActor in guard let self,self.uid==actor,self.pairID==pid,e==nil else{return};self.notes=s?.documents.map(NativeRecord.init) ?? [] }}}
+        journeyListener?.remove();journeyListener=nil;journeys=[]
+        if enabled("sharedTrips") {journeyListener=root.collection("journeys").addSnapshotListener { [weak self] s,e in Task { @MainActor in guard let self,self.uid==actor,self.pairID==pid,self.enabled("sharedTrips"),e==nil else{return};self.journeys=s?.documents.map(NativeRecord.init) ?? [] }}}
         // Per-target flags are checked before reading activity; no request for other-app access on iOS.
         if let other=(pair["members"] as? [String])?.first(where:{$0 != actor}),allowedFor("appPresence",member:other) {
             activityListener=root.collection("appPresence").document(other).addSnapshotListener { [weak self] d,e in Task { @MainActor in guard let self,self.uid==actor,self.pairID==pid,e==nil,self.allowedFor("appPresence",member:other) else{return};self.activity[other]=d?.data() ?? [:] }}
@@ -196,4 +201,12 @@ struct NativeFeature: Identifiable {
     func requestLocation(_ member: NativeMember) async throws {try await root?.collection("members").document(member.id).updateData(["liveRequestedUntil":Self.now+240_000])}
     func setFlag(_ key: String,_ value: String) async throws {guard isAdmin,NativeFeature.all.contains(where:{$0.id==key}),["off","admin","all"].contains(value) else{return};try await root?.updateData(["featureFlags.\(key)":value])}
     func requestImprovement(_ text: String) async throws {guard isAdmin,!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return};try await root?.collection("improvementRequests").document().setData(["uid":uid,"text":String(text.prefix(2000)),"state":"received","version":Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", "createdAt":FieldValue.serverTimestamp()])}
+    func shareJourney(name:String,coordinate:CLLocationCoordinate2D,eta:TimeInterval) async throws {
+        guard enabled("sharedTrips"),let root,eta.isFinite else{return}
+        let now=Self.now,etaMs=Int64(max(0,min(eta,82_800))*1000)
+        try await root.collection("journeys").document(uid).setData(["name":String(name.prefix(120)),"lat":coordinate.latitude,"lng":coordinate.longitude,"etaAt":now+etaMs,"expiresAt":now+min(86_400_000,max(3_600_000,etaMs+3_600_000)),"state":"active","updatedAt":FieldValue.serverTimestamp()])
+    }
+    func stopJourney() async throws {try await root?.collection("journeys").document(uid).delete()}
+    func arrivedJourney() async throws {guard enabled("sharedTrips") else{return};try await root?.collection("journeys").document(uid).updateData(["state":"arrived","updatedAt":FieldValue.serverTimestamp()])}
+
 }

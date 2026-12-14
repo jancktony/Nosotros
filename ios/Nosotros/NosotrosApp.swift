@@ -1,5 +1,6 @@
 import SwiftUI
 import FirebaseCore
+import FirebaseAuth
 import FirebaseFirestore
 
 @main
@@ -12,6 +13,13 @@ struct NosotrosApp: App {
     init() {
         FirebaseApp.configure()
         let settings=FirestoreSettings();settings.cacheSettings=MemoryCacheSettings();Firestore.firestore().settings=settings
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--native-smoke") {
+            Auth.auth().useEmulator(withHost:"127.0.0.1",port:9099)
+            Firestore.firestore().useEmulator(withHost:"127.0.0.1",port:8080)
+            try? Auth.auth().signOut()
+        }
+        #endif
         _store=StateObject(wrappedValue:NativeStore())
     }
     var body:some Scene {WindowGroup {

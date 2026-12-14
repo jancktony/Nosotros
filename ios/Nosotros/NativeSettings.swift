@@ -8,16 +8,38 @@ struct NativePhotosScreen:View {
     @State private var selection:PhotosPickerItem?
     @State private var caption=""
     @State private var photo:NativeRecord?
-    var body:some View {ScrollView {VStack(alignment:.leading,spacing:18) {TextField("Texto para el recuerdo",text:$caption).textFieldStyle(.roundedBorder);PhotosPicker(selection:$selection,matching:.images) {Label("Agregar foto",systemImage:"photo.badge.plus")}.buttonStyle(.borderedProminent).disabled(store.busy)
-        if store.photos.isEmpty {ContentUnavailableNative(icon:"photo.on.rectangle",title:"Sus recuerdos",detail:"Las fotos compartidas aparecerán aquí.")}
-        LazyVGrid(columns:[GridItem(.adaptive(minimum:130),spacing:10)],spacing:10) {ForEach(store.photos) {record in Button {photo=record} label:{VStack(alignment:.leading) {if let data=record.data["thumb"] as? Data,data.count<=150000,let image=UIImage(data:data) {Image(uiImage:image).resizable().scaledToFill().frame(height:150).clipped().clipShape(RoundedRectangle(cornerRadius:16))};Text(record.data["caption"] as? String ?? "Foto").font(.caption).lineLimit(2);Text(NativeDate.text(record.data["at"])).font(.caption2).foregroundStyle(.secondary)}}}}
-    }.padding(18)}.sheet(item:$photo) {NativePhotoViewer(photo:$0)}.onChange(of:selection) {value in guard let value else{return};store.perform {defer {selection=nil};guard let data=try await value.loadTransferable(type:Data.self),let full=NativeImage.compress(data,pixels:1600,limit:750000),let thumb=NativeImage.compress(data,pixels:240,limit:70000) else{store.error="La imagen es demasiado grande o no es compatible.";return};try await store.uploadPhoto(full:full,thumb:thumb,caption:caption);caption=""}}
+    @State private var favorites=Set<String>()
+    @State private var favoritesOnly=false
+    private var favoriteKey:String {"photo-favorites-\(store.uid)-\(store.pairID ?? "")"}
+    private var visible:[NativeRecord] {store.photos.filter {!store.enabled("photoFavorites") || !favoritesOnly || favorites.contains($0.id)}}
+    private func favorite(_ photo:NativeRecord) {if favorites.contains(photo.id) {favorites.remove(photo.id)} else {favorites.insert(photo.id)};UserDefaults.standard.set(Array(favorites),forKey:favoriteKey)}
+    var body:some View {
+        ScrollView {VStack(alignment:.leading,spacing:18) {
+            TextField("Texto para el recuerdo",text:$caption).textFieldStyle(.roundedBorder)
+            PhotosPicker(selection:$selection,matching:.images) {Label("Agregar foto",systemImage:"photo.badge.plus")}.buttonStyle(.borderedProminent).disabled(store.busy)
+            if store.enabled("photoFavorites") {Toggle("Solo favoritos",isOn:$favoritesOnly)}
+            if visible.isEmpty {ContentUnavailableNative(icon:"photo.on.rectangle",title:favoritesOnly ? "Tus favoritos" : "Sus recuerdos",detail:"Las fotos compartidas aparecerán aquí.")}
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:130),spacing:10)],spacing:10) {ForEach(visible) {tile($0)}}
+        }.padding(18)}
+        .sheet(item:$photo) {NativePhotoViewer(photo:$0)}
+        .onAppear {favorites=Set(UserDefaults.standard.stringArray(forKey:favoriteKey) ?? [])}
+        .onChange(of:selection) {value in guard let value else{return};store.perform {defer {selection=nil};guard let data=try await value.loadTransferable(type:Data.self),let full=NativeImage.compress(data,pixels:1600,limit:750000),let thumb=NativeImage.compress(data,pixels:240,limit:70000) else{store.error="La imagen es demasiado grande o no es compatible.";return};try await store.uploadPhoto(full:full,thumb:thumb,caption:caption);caption=""}}
+    }
+    private func tile(_ record:NativeRecord)->some View {
+        VStack(alignment:.leading,spacing:6) {
+            Button {photo=record} label:{VStack(alignment:.leading) {
+                if let data=record.data["thumb"] as? Data,let image=NativeImage.thumbnail(data,pixels:300) {Image(uiImage:image).resizable().scaledToFill().frame(height:150).clipped().clipShape(RoundedRectangle(cornerRadius:16))}
+                Text(record.data["caption"] as? String ?? "Foto").font(.caption).lineLimit(2)
+                Text(NativeDate.text(record.data["at"])).font(.caption2).foregroundStyle(.secondary)
+            }}
+            if store.enabled("photoFavorites") {Button {favorite(record)} label:{Label(favorites.contains(record.id) ? "Favorito" : "Guardar",systemImage:favorites.contains(record.id) ? "heart.fill" : "heart").font(.caption)}}
+        }
     }
 }
 struct NativePhotoViewer:View {
     @EnvironmentObject var store:NativeStore;@Environment(\.dismiss) var dismiss;let photo:NativeRecord
     @State private var image:UIImage?;@State private var loading=true;@State private var confirm=false
-    var body:some View {NavigationStack {VStack {if let image {Image(uiImage:image).resizable().scaledToFit()} else if loading {ProgressView()} else {Text("No se pudo cargar la foto.")};Text(photo.data["caption"] as? String ?? "").padding()}.navigationTitle("Recuerdo").toolbar {ToolbarItem(placement:.cancellationAction) {Button("Cerrar") {dismiss()}};if store.isAdmin || photo.data["uid"] as? String==store.uid {ToolbarItem(placement:.destructiveAction) {Button(role:.destructive) {confirm=true} label:{Image(systemName:"trash")}}}}.task {do {if let data=try await store.fullPhoto(photo),data.count<=1_000_000 {image=UIImage(data:data)}} catch {store.fail(error)};loading=false}.confirmationDialog("¿Eliminar esta foto?",isPresented:$confirm) {Button("Eliminar",role:.destructive) {store.perform {try await store.deletePhoto(photo);dismiss()}}}}
+    var body:some View {NavigationStack {VStack {if let image {Image(uiImage:image).resizable().scaledToFit()} else if loading {ProgressView()} else {Text("No se pudo cargar la foto.")};Text(photo.data["caption"] as? String ?? "").padding()}.navigationTitle("Recuerdo").toolbar {ToolbarItem(placement:.cancellationAction) {Button("Cerrar") {dismiss()}};if store.isAdmin || photo.data["uid"] as? String==store.uid {ToolbarItem(placement:.destructiveAction) {Button(role:.destructive) {confirm=true} label:{Image(systemName:"trash")}}}}.task {do {if let data=try await store.fullPhoto(photo),data.count<=1_000_000 {image=NativeImage.thumbnail(data,pixels:1600)}} catch {store.fail(error)};loading=false}.confirmationDialog("¿Eliminar esta foto?",isPresented:$confirm) {Button("Eliminar",role:.destructive) {store.perform {try await store.deletePhoto(photo);dismiss()}}}}
 }
 }
 struct NativeSettings:View {

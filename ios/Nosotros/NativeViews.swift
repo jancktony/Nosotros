@@ -23,7 +23,13 @@ enum NativeImage {
         let image=UIImage(cgImage:cg);var quality=0.85
         while quality>=0.15 {if let result=image.jpegData(compressionQuality:quality),result.count<=limit{return result};quality-=0.1};return nil
     }
-    static func avatar(_ value:String)->UIImage? {guard value.count<=90000,let data=Data(base64Encoded:value.components(separatedBy:",").last ?? "") else{return nil};return UIImage(data:data)}
+    static func thumbnail(_ data:Data,pixels:Int)->UIImage? {
+        guard data.count<=1_000_000,let source=CGImageSourceCreateWithData(data as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),let cg=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:pixels,kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary) else{return nil};return UIImage(cgImage:cg)
+    }
+    static func activityIcon(_ value:String)->UIImage? {
+        guard value.count<=8192,let data=Data(base64Encoded:value),data.starts(with:[137,80,78,71,13,10,26,10]),let source=CGImageSourceCreateWithData(data as CFData,nil),let props=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],let w=props[kCGImagePropertyPixelWidth] as? NSNumber,let h=props[kCGImagePropertyPixelHeight] as? NSNumber,(1...64).contains(w.intValue),(1...64).contains(h.intValue) else{return nil};return thumbnail(data,pixels:32)
+    }
+    static func avatar(_ value:String)->UIImage? {guard value.count<=90000,let data=Data(base64Encoded:value.components(separatedBy:",").last ?? "") else{return nil};return thumbnail(data,pixels:160)}
 }
 struct NativeAvatar: View {
     let member:NativeMember?;var size:CGFloat=42
@@ -110,14 +116,15 @@ struct NativeMapScreen: View {
     }.sheet(isPresented:$search) {NativeSearchSheet(navigation:navigation,origin:location.current?.coordinate ?? store.me.flatMap {$0.hasLocation ? $0.coordinate : nil})}
     .onChange(of:location.current) {navigation.follow($0)} }
     private var distance:String {
-        guard let a=store.me,let b=store.partner,a.hasLocation,b.hasLocation,NativeStore.now-a.locationAt<120_000,NativeStore.now-b.locationAt<120_000 else{return "Ubicación por confirmar"}
+        guard let a=store.me,let b=store.partner,a.hasLocation,b.hasLocation,NativeStore.now-a.locationAt<120_000,NativeStore.now-b.locationAt<120_000,NativeStore.now-a.locationAt>=(-2000),NativeStore.now-b.locationAt>=(-2000) else{return "Ubicación por confirmar"}
         let d=CLLocation(latitude:a.lat,longitude:a.lng).distance(from:CLLocation(latitude:b.lat,longitude:b.lng))
         if d<=max(30,min(80,a.accuracy+b.accuracy)),a.accuracy>0,b.accuracy>0 {return "Juntos"}
         return d<1000 ? "\(Int(d)) m" : String(format:"%.1f km",d/1000)
     }
     private var memberPanel:some View {VStack(alignment:.leading,spacing:12) {Capsule().fill(Color.secondary.opacity(0.5)).frame(width:34,height:4).frame(maxWidth:.infinity)
         if let member=store.partner {HStack {NativeAvatar(member:member);VStack(alignment:.leading) {Text(member.name.isEmpty ? "Tu pareja" : member.name).font(.headline);Text(member.pausedUntil>NativeStore.now ? "Ubicación pausada" : member.place.isEmpty ? "Ubicación compartida" : "En \(member.place)").font(.caption).foregroundStyle(.secondary);if member.hasLocation {Text("Precisión ±\(Int(member.accuracy)) m · \(NativeDate.ago(member.locationAt))").font(.caption2).foregroundStyle(.secondary)}};Spacer();NativeBattery(member:member)}
-            if let a=store.activity[member.id],a["sharing"] as? Bool==true,let at=a["updatedAt"] as? Timestamp,Date().timeIntervalSince(at.dateValue())<90,let label=a["label"] as? String {HStack(spacing:6) {if let text=a["icon"] as? String,text.count<=8192,let data=Data(base64Encoded:text),let image=UIImage(data:data) {Image(uiImage:image).resizable().scaledToFit().frame(width:18,height:18)};Text("Usando \(label)").font(.caption)}.padding(.horizontal,9).padding(.vertical,5).background(.thinMaterial,in:Capsule())}
+            if let a=store.activity[member.id],a["sharing"] as? Bool==true,let at=a["updatedAt"] as? Timestamp,Date().timeIntervalSince(at.dateValue())<90,let label=a["label"] as? String {HStack(spacing:6) {if let text=a["icon"] as? String,let image=NativeImage.activityIcon(text) {Image(uiImage:image).resizable().scaledToFit().frame(width:18,height:18)};Text("Usando \(label)").font(.caption)}.padding(.horizontal,9).padding(.vertical,5).background(.thinMaterial,in:Capsule())}
+            if let journey=store.journeys.first(where:{$0.id==member.id && ($0.data["expiresAt"] as? NSNumber)?.int64Value ?? 0 > NativeStore.now}) {Text("\(journey.data["state"] as? String=="arrived" ? "Llegó a" : "En camino a") \(journey.data["name"] as? String ?? "su destino")").font(.subheadline);if journey.data["state"] as? String != "arrived" {Text("Llegada estimada: \(NativeDate.text(journey.data["etaAt"]))").font(.caption).foregroundStyle(.secondary)}}
             if !collapsed {HStack {Label(String(format:"%.0f km/h",member.speed),systemImage:"speedometer");Spacer();Text(member.mode=="WALK" ? "A pie" : member.mode=="STILL" ? "Quieto" : member.mode=="UNKNOWN" ? "Sin clasificar" : "En movimiento")}.font(.subheadline).foregroundStyle(.secondary);Button("Ver su ubicación") {if member.hasLocation {navigation.focus=member.coordinate}}}
         } else {Text("Esperando a tu pareja").foregroundStyle(.secondary)}
     }.nativeGlass().padding(.horizontal,10).padding(.top,12).contentShape(Rectangle()).onTapGesture {withAnimation {collapsed.toggle()}}.gesture(DragGesture().onEnded {value in withAnimation {collapsed=value.translation.height>0}})}
@@ -183,8 +190,8 @@ struct NativeVoiceScreen:View {
 }
 struct ContentUnavailableNative:View {let icon:String;let title:String;let detail:String;var body:some View {VStack(spacing:14) {Image(systemName:icon).font(.largeTitle).foregroundStyle(.tint);Text(title).font(.headline);Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)}.padding(28).frame(maxWidth:.infinity,maxHeight:.infinity)}}
 enum NativeDate {
-    static func text(_ value:Any?)->String {let n=(value as? NSNumber)?.doubleValue ?? (value as? Timestamp)?.dateValue().timeIntervalSince1970.mapMilliseconds ?? 0;guard n>0 else{return "Sin fecha"};let f=DateFormatter();f.locale=Locale(identifier:"es_CO");f.dateFormat="d MMM, h:mm a";return f.string(from:Date(timeIntervalSince1970:n/1000))}
-    static func ago(_ milliseconds:Int64)->String {guard milliseconds>0 else{return "sin lectura"};let seconds=max(0,(NativeStore.now-milliseconds)/1000);return seconds<60 ? "hace \(seconds) s" : seconds<3600 ? "hace \(seconds/60) min" : text(milliseconds)}
+    static func text(_ value:Any?)->String {let n=(value as? NSNumber)?.doubleValue ?? (value as? Timestamp)?.dateValue().timeIntervalSince1970.mapMilliseconds ?? 0;guard n>0,n.isFinite,n<32_503_680_000_000 else{return "Sin fecha"};let f=DateFormatter();f.locale=Locale(identifier:"es_CO");f.dateFormat="d MMM, h:mm a";return f.string(from:Date(timeIntervalSince1970:n/1000))}
+    static func ago(_ milliseconds:Int64)->String {guard milliseconds>0 else{return "sin lectura"};if milliseconds>NativeStore.now+2000 {return "hora por confirmar"};let seconds=max(0,(NativeStore.now-milliseconds)/1000);return seconds<60 ? "hace \(seconds) s" : seconds<3600 ? "hace \(seconds/60) min" : text(milliseconds)}
 }
 private extension Double {var mapMilliseconds:Double {self*1000}}
 struct NativeHistoryScreen:View {
@@ -194,14 +201,15 @@ struct NativeHistoryScreen:View {
         if records.isEmpty {Text("Todavía no hay registros en esta sección.").foregroundStyle(.secondary)}
         ForEach(records) {r in VStack(alignment:.leading,spacing:5) {let who=store.members.first {$0.id==r.data["uid"] as? String}?.name ?? "Tu pareja"
             if section==0 {Text("\(who) \(r.data["type"] as? String=="arrive" ? "llegó a" : "salió de") \(r.data["placeName"] as? String ?? "un lugar")");Text(NativeDate.text(r.data["at"])).font(.caption).foregroundStyle(.secondary)}
-            else if section==1 {Text("\(who) · \(r.data["mode"] as? String ?? "Trayecto")");Text("\(r.data["from"] as? String ?? "Inicio") → \(r.data["to"] as? String ?? "Destino")").font(.subheadline);Text("\(NativeDate.text(r.data["start"])) · \(Int((r.data["distanceM"] as? NSNumber)?.doubleValue ?? 0)) m").font(.caption).foregroundStyle(.secondary)}
+            else if section==1 {NavigationLink {NativeTripDetail(record:r)} label:{Label("Ver ruta",systemImage:"map")};Text("\(who) · \(r.data["mode"] as? String ?? "Trayecto")");Text("\(r.data["from"] as? String ?? "Inicio") → \(r.data["to"] as? String ?? "Destino")").font(.subheadline);Text("\(NativeDate.text(r.data["start"])) · \(Int((r.data["distanceM"] as? NSNumber)?.doubleValue ?? 0)) m").font(.caption).foregroundStyle(.secondary)}
             else {Text(r.data["placeName"] as? String ?? "Lugar");Text("\(who) · \(NativeDate.text(r.data["start"]))").font(.caption).foregroundStyle(.secondary)}
         }}
     }.scrollContentBackground(.hidden)}
 }
 struct NativePlacesScreen:View {
     @EnvironmentObject var store:NativeStore;@State private var editing:NativePlace?;@State private var show=false
-    var body:some View {List {Button {editing=nil;show=true} label:{Label("Agregar lugar",systemImage:"plus.circle.fill")};ForEach(store.places) {place in VStack(alignment:.leading,spacing:7) {Text(place.title).font(.headline);Text("Radio \(Int(place.radius)) m").font(.caption).foregroundStyle(.secondary);HStack {Button("Cómo llegar") {let item=MKMapItem(placemark:MKPlacemark(coordinate:place.coordinate));item.name=place.title;item.openInMaps(launchOptions:[MKLaunchOptionsDirectionsModeKey:MKLaunchOptionsDirectionsModeDriving])};if place.owner==store.uid || store.isAdmin {Button("Editar") {editing=place;show=true}}}}.swipeActions {if place.owner==store.uid || store.isAdmin {Button("Eliminar",role:.destructive) {store.perform {try await store.deletePlace(place)}}}}}}.scrollContentBackground(.hidden).sheet(isPresented:$show) {NativePlaceEditor(place:editing)}}
+    @State private var destination:NativePlace?
+    var body:some View {List {Button {editing=nil;show=true} label:{Label("Agregar lugar",systemImage:"plus.circle.fill")};ForEach(store.places) {place in VStack(alignment:.leading,spacing:7) {Text(place.title).font(.headline);Text("Radio \(Int(place.radius)) m").font(.caption).foregroundStyle(.secondary);HStack {Button("Cómo llegar") {destination=place};if place.owner==store.uid || store.isAdmin {Button("Editar") {editing=place;show=true}}}}.swipeActions {if place.owner==store.uid || store.isAdmin {Button("Eliminar",role:.destructive) {store.perform {try await store.deletePlace(place)}}}}}}.scrollContentBackground(.hidden).sheet(isPresented:$show) {NativePlaceEditor(place:editing)}.sheet(item:$destination) {NativeDestinationScreen(place:$0)}}
 }
 struct NativePlaceEditor:View {
     @EnvironmentObject var store:NativeStore;@EnvironmentObject var location:NativeLocation;@Environment(\.dismiss) var dismiss
