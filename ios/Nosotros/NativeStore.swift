@@ -128,7 +128,7 @@ struct NativeFeature: Identifiable {
         let ref=db.collection("pairs").document(id)
         listeners.append(ref.addSnapshotListener { [weak self] d,e in Task { @MainActor in
             guard let self,self.uid==actor,self.pairID==id else{return}
-            guard e==nil,let d,d.exists,(d.get("members") as? [String])?.contains(actor)==true else {self.clear();self.error="Ya no tienes acceso a esta pareja.";return}
+            guard e==nil,let d,d.exists,(d.get("members") as? [String])?.contains(actor)==true else {self.signOut();self.error="Ya no tienes acceso a esta pareja.";return}
             self.pair=d.data() ?? [:];self.syncFeatureListeners();self.onPairChanged?()
         }})
         listeners.append(ref.collection("members").addSnapshotListener { [weak self] s,e in Task { @MainActor in guard let self,self.uid==actor,self.pairID==id else{return};if e==nil {self.members=s?.documents.map(NativeMember.init) ?? []} }})
@@ -162,7 +162,7 @@ struct NativeFeature: Identifiable {
         if enabled("voiceNotes") {noteListener=root.collection("voiceNotes").order(by:"createdAt",descending:true).limit(to:30).addSnapshotListener { [weak self] s,e in Task { @MainActor in guard let self,self.uid==actor,self.pairID==pid,e==nil else{return};self.notes=s?.documents.map(NativeRecord.init) ?? [] }}}
         // Per-target flags are checked before reading activity; no request for other-app access on iOS.
         if let other=(pair["members"] as? [String])?.first(where:{$0 != actor}),allowedFor("appPresence",member:other) {
-            activityListener=root.collection("appPresence").document(other).addSnapshotListener { [weak self] d,e in Task { @MainActor in guard let self,self.uid==actor,self.pairID==pid,e==nil else{return};self.activity[other]=d?.data() ?? [:] }}
+            activityListener=root.collection("appPresence").document(other).addSnapshotListener { [weak self] d,e in Task { @MainActor in guard let self,self.uid==actor,self.pairID==pid,e==nil,self.allowedFor("appPresence",member:other) else{return};self.activity[other]=d?.data() ?? [:] }}
         }
         adminListeners.forEach {$0.remove()};adminListeners=[];requests=[];releases=[]
         if isAdmin {

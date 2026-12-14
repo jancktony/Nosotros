@@ -21,10 +21,17 @@ import AVFoundation
     private var mode = "UNKNOWN"
     private var visit: DocumentReference?
     private var inBackground = false
+    private var localWanted = false
+    private var tripPoints = [CLLocation]()
+    private var tripStart: Date?
+    private var lastMoving = Date.distantPast
+    private var tripDistance = 0.0
+    private var tripFrom = ""
+    private var tripModes = [String:Int]()
     private var soundPlayer: AVAudioPlayer?
     private var ringTask: Task<Void,Never>?
     override init() {super.init();manager.delegate=self;manager.desiredAccuracy=kCLLocationAccuracyBest;manager.distanceFilter=15;manager.pausesLocationUpdatesAutomatically=true;manager.activityType = .otherNavigation;UIDevice.current.isBatteryMonitoringEnabled=true;UNUserNotificationCenter.current().delegate=self}
-    private var preference: String { "location-sharing-\(store?.uid ?? "")" }
+    private var preference: String { "location-sharing-\(store?.uid ?? "")-\(store?.pairID ?? "")" }
     func connect(_ store: NativeStore) {
         if self.store !== store {self.store=store}
         guard store.pairID != nil,store.user?.isEmailVerified==true else {stop();return}
@@ -36,35 +43,39 @@ import AVFoundation
         guard let store,store.user != nil else {return}
         UserDefaults.standard.set(enabled,forKey:preference);sharing=enabled
         if enabled {baseline=false;if manager.authorizationStatus == .notDetermined {manager.requestWhenInUseAuthorization()} else {start()}}
-        else {stopHardware();status="Ubicación pausada";store.perform {try await store.updateMe(["pausedUntil":Int64.max])}}
+        else {finishTrip(to:store.me?.place ?? "");stopHardware();status="Ubicación pausada";store.perform {try await store.updateMe(["pausedUntil":Int64.max])}}
+    }
+    func locateLocally() {
+        localWanted=true
+        if manager.authorizationStatus == .notDetermined {manager.requestWhenInUseAuthorization()} else {start()}
     }
     func requestBackground() {if manager.authorizationStatus == .authorizedWhenInUse {manager.requestAlwaysAuthorization()} else if manager.authorizationStatus == .notDetermined {manager.requestWhenInUseAuthorization()}}
     func requestNotifications() {UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound,.badge]) {_ ,_ in}}
     func phase(_ active: Bool) {
         inBackground = !active
-        if active,sharing {start()}
-        if !active,manager.authorizationStatus != .authorizedAlways {stopHardware()}
+        if active,sharing || localWanted {start()}
+        if !active,(!sharing || manager.authorizationStatus != .authorizedAlways) {stopHardware()}
     }
     private func start() {
-        guard sharing,store?.user?.isEmailVerified==true,store?.pairID != nil else {return}
+        guard sharing || localWanted,store?.user?.isEmailVerified==true,store?.pairID != nil else {return}
         let auth=manager.authorizationStatus;authorization=auth
         guard auth == .authorizedAlways || auth == .authorizedWhenInUse else {status="Permite ubicación en los ajustes de iPhone.";return}
-        guard !inBackground || auth == .authorizedAlways else {return}
-        manager.allowsBackgroundLocationUpdates = auth == .authorizedAlways
+        guard !inBackground || (sharing && auth == .authorizedAlways) else {return}
+        manager.allowsBackgroundLocationUpdates = sharing && auth == .authorizedAlways
         manager.showsBackgroundLocationIndicator=true;manager.startUpdatingLocation()
-        if auth == .authorizedAlways {manager.startMonitoringSignificantLocationChanges()}
+        if sharing && auth == .authorizedAlways {manager.startMonitoringSignificantLocationChanges()}
         status="Buscando una ubicación precisa…"
-        if CMMotionActivityManager.isActivityAvailable() {motion.startActivityUpdates(to:.main) { [weak self] a in Task { @MainActor in
+        if sharing && CMMotionActivityManager.isActivityAvailable() {motion.startActivityUpdates(to:.main) { [weak self] a in Task { @MainActor in
             guard let self,let a else{return};self.mode=a.walking || a.running ? "WALK" : a.cycling ? "BIKE" : a.automotive ? "VEHICLE" : a.stationary ? "STILL" : "UNKNOWN"
         }}}
         registerPlaces()
     }
     private func stopHardware() {manager.stopUpdatingLocation();manager.stopMonitoringSignificantLocationChanges();motion.stopActivityUpdates();manager.monitoredRegions.forEach {manager.stopMonitoring(for:$0)}}
-    func stop() {stopHardware();sharing=false;baseline=false;placeID=nil;visit=nil;current=nil;stopRing();status="Ubicación pausada"}
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {authorization=manager.authorizationStatus;if authorization == .denied || authorization == .restricted {stopHardware();status="Ubicación sin permiso"} else if sharing {start()}}
+    func stop() {stopHardware();sharing=false;localWanted=false;tripPoints=[];tripStart=nil;tripDistance=0;tripModes=[:];baseline=false;placeID=nil;visit=nil;current=nil;stopRing();status="Ubicación pausada"}
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {authorization=manager.authorizationStatus;if authorization == .denied || authorization == .restricted {stopHardware();status="Ubicación sin permiso"} else if sharing || localWanted {start()}}
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {status="No se pudo obtener GPS. Esperando una lectura nueva."}
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard sharing,let store,store.pairID != nil else{return}
+        guard sharing || localWanted,let store,store.pairID != nil else{return}
         for fix in locations.sorted(by:{$0.timestamp<$1.timestamp}) {
             guard NativeContract.validFix(lat:fix.coordinate.latitude,lng:fix.coordinate.longitude,accuracy:fix.horizontalAccuracy,at:fix.timestamp) else{continue}
             if let previous=current {
@@ -72,13 +83,18 @@ import AVFoundation
                 if previous.horizontalAccuracy<=35,Date().timeIntervalSince(previous.timestamp)<60,fix.horizontalAccuracy>max(previous.horizontalAccuracy*1.5,previous.horizontalAccuracy+5),fix.distance(from:previous)<=previous.horizontalAccuracy+fix.horizontalAccuracy {continue}
             }
             current=fix;status="Precisión ±\(Int(fix.horizontalAccuracy.rounded())) m"
+            guard sharing else{continue}
             let now=Date();guard now.timeIntervalSince(uploadedAt)>=10 else{continue};uploadedAt=now
             classify(fix)
             let place=store.places.first {$0.id==placeID}?.title ?? ""
             let battery=UIDevice.current.batteryLevel
             let velocity=max(0,fix.speed)*3.6
-            let movement=mode == "UNKNOWN" ? (velocity<2 ? "STILL" : velocity<8 ? "WALK" : "VEHICLE") : mode
-            store.perform {try await store.updateMe(["lat":fix.coordinate.latitude,"lng":fix.coordinate.longitude,"acc":fix.horizontalAccuracy,"locationAt":Int64(fix.timestamp.timeIntervalSince1970*1000),"updatedAt":NativeStore.now,"pausedUntil":0,"speedKmh":velocity,"mode":movement,"placeName":place,"battery":battery<0 ? -1 : Int(battery*100),"charging":UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full])}
+            let rawMode=mode == "UNKNOWN" ? (velocity<2 ? "STILL" : velocity<8 ? "WALK" : "VEHICLE") : mode
+            let selected=UserDefaults.standard.string(forKey:"vehicle-\(store.uid)") ?? "VEHICLE"
+            let movement=rawMode=="VEHICLE" && ["CAR","MOTO","BUS"].contains(selected) ? selected : rawMode
+            recordTrip(fix,mode:movement)
+            let tail=NativeContract.encodePath(tripPoints.suffix(300).map {($0.coordinate.latitude,$0.coordinate.longitude)})
+            store.perform {try await store.updateMe(["lat":fix.coordinate.latitude,"lng":fix.coordinate.longitude,"acc":fix.horizontalAccuracy,"locationAt":Int64(fix.timestamp.timeIntervalSince1970*1000),"updatedAt":NativeStore.now,"pausedUntil":0,"speedKmh":velocity,"mode":movement,"route":tail,"placeName":place,"battery":battery<0 ? -1 : Int(battery*100),"charging":UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full])}
         }
     }
     private func classify(_ fix: CLLocation) {
@@ -92,7 +108,26 @@ import AVFoundation
         guard candidateCount>=2,match?.id != placeID else{return}
         let previous=store.places.first {$0.id==placeID};placeID=match?.id
         let oldVisit=visit;visit=nil
+        if let match {finishTrip(to:match.title)}
         store.perform {if let previous {try await store.addEvent("leave",place:previous.title)};if let oldVisit {try await oldVisit.updateData(["end":NativeStore.now])};if let match,let root=store.root {try await store.addEvent("arrive",place:match.title);let ref=root.collection("visits").document();try await ref.setData(["uid":store.uid,"placeId":match.id,"placeName":match.title,"start":NativeStore.now,"lat":match.lat,"lng":match.lng]);self.visit=ref}}
+    }
+    private func recordTrip(_ fix:CLLocation,mode:String) {
+        guard fix.horizontalAccuracy<=60 else{return}
+        if let last=tripPoints.last,fix.timestamp.timeIntervalSince(last.timestamp)>120 {finishTrip(to:"")}
+        let moving=mode != "STILL" && mode != "UNKNOWN"
+        if moving {lastMoving=fix.timestamp;if tripStart==nil {tripStart=fix.timestamp;tripFrom=store?.me?.place ?? "";tripPoints=[];tripDistance=0;tripModes=[:]};tripModes[mode,default:0]+=1}
+        guard tripStart != nil else{return}
+        if let last=tripPoints.last {let d=fix.distance(from:last);if d>=max(10,fix.horizontalAccuracy)/2 {tripDistance+=d;tripPoints.append(fix)}} else {tripPoints.append(fix)}
+        if tripPoints.count>800 {tripPoints=tripPoints.enumerated().filter {$0.offset%2==0}.map(\.element)}
+        if !moving,fix.timestamp.timeIntervalSince(lastMoving)>180 {finishTrip(to:store?.me?.place ?? "")}
+    }
+    private func finishTrip(to:String) {
+        guard let store,let root=store.root,let start=tripStart else{return}
+        let points=tripPoints,distance=tripDistance,mode=tripModes.max(by:{$0.value<$1.value})?.key ?? "UNKNOWN",from=tripFrom
+        tripStart=nil;tripPoints=[];tripDistance=0;tripModes=[:]
+        guard distance>=300,points.count>=3,mode != "UNKNOWN",let end=points.last?.timestamp else{return}
+        let path=NativeContract.encodePath(points.map {($0.coordinate.latitude,$0.coordinate.longitude)}),actor=store.uid
+        store.perform {try await root.collection("trips").document().setData(["uid":actor,"mode":mode,"start":Int64(start.timeIntervalSince1970*1000),"end":Int64(end.timeIntervalSince1970*1000),"distanceM":distance,"from":from,"to":to,"path":path])}
     }
     func registerPlaces() {
         guard sharing,authorization == .authorizedAlways,let store,CLLocationManager.isMonitoringAvailable(for:CLCircularRegion.self) else{return}

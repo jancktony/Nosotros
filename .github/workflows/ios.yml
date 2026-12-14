@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Comprobar sintaxis Swift antes de compilar dependencias
+        run: xcrun swiftc -frontend -parse ios/Nosotros/*.swift
       - uses: actions/setup-node@v4
         with: {node-version: '22', cache: npm}
       - run: npm ci --no-audit --no-fund

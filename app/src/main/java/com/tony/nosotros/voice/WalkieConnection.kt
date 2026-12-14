@@ -61,7 +61,9 @@ class WalkieConnection(context: Context, private val pair: String, private val u
         try {
             withTimeout(10_000) {
             ensureSession()
-            val peerVersion = database.collection("pairs").document(pair).collection("members").document(partner).get().await().getString("appVersion").orEmpty()
+            val peer = database.collection("pairs").document(pair).collection("members").document(partner).get().await()
+            val peerVersion = listOfNotNull(peer.getString("appVersion"), peer.getString("iosVersion"))
+                .firstOrNull(VoiceWire::compatible).orEmpty()
             if (!VoiceWire.compatible(peerVersion)) { report("Actualicen ambos teléfonos a 1.10 o posterior."); return@withTimeout }
             val ref = calls.document(); call = ref
             begin(true)

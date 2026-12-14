@@ -56,4 +56,19 @@ enum NativeContract {
         }
         return result
     }
+    static func encodePath(_ points: [(Double,Double)]) -> String {
+        guard points.count<=800,points.allSatisfy({$0.0.isFinite && $0.1.isFinite && abs($0.0)<=90 && abs($0.1)<=180}) else{return ""}
+        var lastLat: Int64=0,lastLng: Int64=0,bytes=[UInt8]()
+        func append(_ delta:Int64) {var n=delta<0 ? ~(delta<<1) : delta<<1;while n>=32 {bytes.append(UInt8((n&31)|32)+63);n>>=5};bytes.append(UInt8(n)+63)}
+        for (lat,lng) in points {let a=Int64((lat*1e5).rounded()),b=Int64((lng*1e5).rounded());append(a-lastLat);append(b-lastLng);lastLat=a;lastLng=b}
+        return String(bytes:bytes,encoding:.utf8) ?? ""
+    }
+    static func decodePath(_ path:String) -> [(Double,Double)] {
+        let bytes=Array(path.utf8);guard bytes.count<=16000 else{return []}
+        var i=0,lat:Int64=0,lng:Int64=0,points=[(Double,Double)]()
+        func number()->Int64? {var n:UInt64=0,shift=0;while i<bytes.count && shift<=30 {let b=bytes[i];i+=1;guard (63...126).contains(b) else{return nil};let chunk=UInt64(b-63);n|=(chunk&31)<<shift;if chunk<32 {return n&1==1 ? ~Int64(n>>1) : Int64(n>>1)};shift+=5};return nil}
+        while i<bytes.count {guard points.count<800,let a=number(),let b=number() else{return []};lat+=a;lng+=b;let p=(Double(lat)/1e5,Double(lng)/1e5);guard abs(p.0)<=90,abs(p.1)<=180 else{return []};points.append(p)}
+        return points
+    }
+
 }

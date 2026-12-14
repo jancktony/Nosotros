@@ -112,7 +112,7 @@ final class NativeAMRAudio {
     private var packetListener: ListenerRegistration?
     private var localIce=[RTCIceCandidate](),remoteIce=[RTCIceCandidate](),seenIce=Set<String>()
     private var sentCandidates=[DocumentReference](),seenPackets=Set<String>()
-    private var remoteSet=false,published=false,held=false,opening=false,startingAudio=false
+    private var remoteSet=false,settingRemote=false,published=false,held=false,opening=false,startingAudio=false
     private var generation=UUID(),sessionID=""
     private var clockOffset: TimeInterval=0
     private var pending=[Data](),inFlight=false
@@ -171,7 +171,7 @@ final class NativeAMRAudio {
     private func closePeer() {
         generation=UUID();negotiation?.cancel();negotiation=nil;callListener?.remove();callListener=nil;iceListener?.remove();iceListener=nil
         channel?.close();channel=nil;pc?.close();pc=nil
-        call?.delete();call=nil;sentCandidates.forEach {$0.delete()};sentCandidates=[];localIce=[];remoteIce=[];seenIce=[];remoteSet=false;published=false;opening=false;connected=false
+        call?.delete();call=nil;sentCandidates.forEach {$0.delete()};sentCandidates=[];localIce=[];remoteIce=[];seenIce=[];remoteSet=false;published=false;settingRemote=false;opening=false;connected=false
         if talking {release()}
     }
     func reconnect() {closePeer();lastDial = .distantPast;if reception {dial()}}
@@ -216,7 +216,7 @@ final class NativeAMRAudio {
         callListener=ref.addSnapshotListener { [weak self] d,e in Task { @MainActor in
             guard let self,self.generation==epoch else{return}
             guard e==nil,let d,d.exists else{self.closePeer();return}
-            if !self.remoteSet,let answer=d.get("answer") as? String {self.remoteSet=true;do {try await self.description(RTCSessionDescription(type:.answer,sdp:answer),local:false);guard self.generation==epoch else{return};self.flushRemote()} catch {self.closePeer()}}
+            if !self.remoteSet,!self.settingRemote,let answer=d.get("answer") as? String,answer.utf8.count<=32000 {self.settingRemote=true;do {try await self.description(RTCSessionDescription(type:.answer,sdp:answer),local:false);guard self.generation==epoch else{return};self.remoteSet=true;self.settingRemote=false;self.flushRemote()} catch {self.closePeer()}}
         }}
         iceListener=ref.collection("candidates").addSnapshotListener { [weak self] s,e in Task { @MainActor in
             guard let self,self.generation==epoch else{return};if e != nil {self.closePeer();return}
@@ -235,7 +235,7 @@ final class NativeAMRAudio {
     private func maybeTalk() {
         guard held,!talking,!startingAudio,(connected || relayReady),active else{return}
         startingAudio=true
-        Task {defer {startingAudio=false};let permission=await withCheckedContinuation {c in AVAudioSession.sharedInstance().requestRecordPermission {c.resume(returning:$0)}};guard held,active,reception else{return};guard permission else{status="Permite el micrófono en Ajustes de iPhone.";held=false;return}
+        Task {defer {startingAudio=false};let permission=await withCheckedContinuation {c in AVAudioSession.sharedInstance().requestRecordPermission {c.resume(returning:$0)}};guard held,active,reception,(connected || relayReady) else{return};guard permission else{status="Permite el micrófono en Ajustes de iPhone.";held=false;return}
             do {try audio.start(send:{ [weak self] data in Task { @MainActor in self?.send(data) }},failure:{ [weak self] in Task { @MainActor in self?.release();self?.status="No se pudo capturar el micrófono" }});talking=true;status="Transmitiendo"} catch {held=false;talking=false;status="No se pudo abrir el micrófono"}
         }
     }
@@ -252,7 +252,7 @@ final class NativeAMRAudio {
             for doc in s?.documents ?? [] where !doc.metadata.isFromCache && !doc.metadata.hasPendingWrites && !self.seenPackets.contains(doc.documentID) {
                 self.seenPackets.insert(doc.documentID);if self.seenPackets.count>500 {self.seenPackets=[doc.documentID]}
                 guard doc.get("uid") as? String==self.peer,let time=(doc.get("createdAt") as? Timestamp)?.dateValue(),self.now.timeIntervalSince(time)>=(-2),self.now.timeIntervalSince(time)<14,let data=doc.get("audio") as? Data,let packets=NativeContract.unbundle(data) else {doc.reference.delete();continue}
-                for p in packets {self.audio.receive(p)};self.lastActivity=Date();doc.reference.delete()
+                self.notePlayer?.stop();for p in packets {self.audio.receive(p)};self.lastActivity=Date();doc.reference.delete()
             }
         }}
         Task {await publishPresence()}
@@ -292,7 +292,8 @@ final class NativeAMRAudio {
     func discard(_ draft: NoteDraft) {try? FileManager.default.removeItem(at:draft.url);reloadDrafts()}
     func playNote(_ note: NativeRecord) {
         guard store?.enabled("voiceNotes")==true,let root else{return}
-        Task {do {let d=try await root.collection("voiceNotes").document(note.id).getDocument();guard let data=d.get("audio") as? Data,(1...150000).contains(data.count),reception || store?.user != nil else{return};release();try AVAudioSession.sharedInstance().setCategory(.playback,mode:.spokenAudio);try AVAudioSession.sharedInstance().setActive(true);notePlayer=try AVAudioPlayer(data:data);notePlayer?.play();if d.get("uid") as? String != actor {try? await d.reference.updateData(["receivedBy":actor,"receivedAt":FieldValue.serverTimestamp()])}} catch {status="No se pudo reproducir la nota"}}
+        let expectedSession=sessionID
+        Task {do {let d=try await root.collection("voiceNotes").document(note.id).getDocument();guard expectedSession==sessionID,store?.user?.isEmailVerified==true,store?.enabled("voiceNotes")==true,let data=d.get("audio") as? Data,(1...150000).contains(data.count) else{return};release();audio.close();try AVAudioSession.sharedInstance().setCategory(.playback,mode:.spokenAudio);try AVAudioSession.sharedInstance().setActive(true);notePlayer=try AVAudioPlayer(data:data);notePlayer?.play();if d.get("uid") as? String != actor {try? await d.reference.updateData(["receivedBy":actor,"receivedAt":FieldValue.serverTimestamp()])}} catch {status="No se pudo reproducir la nota"}}
     }
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection,didChange stateChanged: RTCSignalingState) {}
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection,didAdd stream: RTCMediaStream) {}
@@ -304,5 +305,5 @@ final class NativeAMRAudio {
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection,didRemove candidates: [RTCIceCandidate]) {}
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection,didOpen dataChannel: RTCDataChannel) {Task { @MainActor in guard peerConnection===self.pc else{dataChannel.close();return};self.attach(dataChannel)}}
     nonisolated func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {Task { @MainActor in guard dataChannel===self.channel else{return};self.changed()}}
-    nonisolated func dataChannel(_ dataChannel: RTCDataChannel,didReceiveMessageWith buffer: RTCDataBuffer) {guard buffer.isBinary,NativeContract.frames(buffer.data) != nil else{return};let data=buffer.data;Task { @MainActor in guard self.reception,self.connected,dataChannel===self.channel else{return};self.lastActivity=Date();self.audio.receive(data)}}
+    nonisolated func dataChannel(_ dataChannel: RTCDataChannel,didReceiveMessageWith buffer: RTCDataBuffer) {guard buffer.isBinary,NativeContract.frames(buffer.data) != nil else{return};let data=buffer.data;Task { @MainActor in guard self.reception,self.connected,dataChannel===self.channel else{return};self.lastActivity=Date();self.notePlayer?.stop();self.audio.receive(data)}}
 }
