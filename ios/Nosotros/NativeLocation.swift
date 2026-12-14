@@ -31,6 +31,12 @@ import AVFoundation
     private var soundPlayer: AVAudioPlayer?
     private var ringTask: Task<Void,Never>?
     override init() {super.init();manager.delegate=self;manager.desiredAccuracy=kCLLocationAccuracyBest;manager.distanceFilter=15;manager.pausesLocationUpdatesAutomatically=true;manager.activityType = .otherNavigation;UIDevice.current.isBatteryMonitoringEnabled=true;UNUserNotificationCenter.current().delegate=self}
+    var canRing: Bool {UserDefaults.standard.bool(forKey:"find-ios-\(store?.uid ?? "")-\(store?.pairID ?? "")")}
+    func setRingConsent(_ value:Bool) {
+        guard let store else{return};UserDefaults.standard.set(value,forKey:"find-ios-\(store.uid)-\(store.pairID ?? "")")
+        if !value {stopRing()};store.perform {try await store.updateMe(["findPhoneEnabled":value])}
+        objectWillChange.send()
+    }
     private var preference: String { "location-sharing-\(store?.uid ?? "")-\(store?.pairID ?? "")" }
     func connect(_ store: NativeStore) {
         if self.store !== store {self.store=store}
@@ -144,7 +150,7 @@ import AVFoundation
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,willPresent notification: UNNotification,withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions)->Void) {completionHandler([.banner,.sound])}
     func ring() {
-        guard let store,store.me?.find==true,store.enabled("findPhone"),!store.ringing else{return}
+        guard let store,canRing,store.me?.find==true,store.enabled("findPhone"),!store.ringing else{return}
         store.ringing=true
         Task {try? await store.root?.collection("deviceCommands").document(store.uid).updateData(["status":"ringing","handledAt":FieldValue.serverTimestamp()])}
         // A generated tone avoids bundling media or pretending to bypass iPhone volume/silent policies.

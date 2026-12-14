@@ -87,7 +87,8 @@ final class NativeAMRAudio {
             player?.scheduleBuffer(buffer,completionCallbackType:.dataPlayedBack) { [weak self] _ in DispatchQueue.main.async {self?.queuedFrames=max(0,(self?.queuedFrames ?? 0)-samples.count)} }
         } catch {close()}
     }
-    func close() {stop();player?.stop();output?.stop();player=nil;output=nil;queuedFrames=0;queue.sync {nos_amr_decoder_destroy(decoder);decoder=nil;playingStream=nil;lastSequence=[]}}
+    func testSpeaker() {play((0..<2400).map {Int16(sin(Double($0)*2*Double.pi*880/8000)*6000)})}
+    func close() {stop();player?.stop();output?.stop();player=nil;output=nil;queuedFrames=0;queue.sync {nos_amr_decoder_destroy(decoder);decoder=nil;playingStream=nil;lastSequence=[:]}}
 }
 
 @MainActor final class NativeVoice: NSObject, ObservableObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
@@ -137,7 +138,9 @@ final class NativeAMRAudio {
         self.store=store
         let identity="\(store.uid):\(store.pairID ?? "")"
         if sessionID != identity {stop();self.store=store;sessionID=identity;reloadDrafts()}
-        guard store.user?.isEmailVerified==true,store.pairID != nil,store.enabled("walkie") else {if reception {stop()};return}
+        guard store.user?.isEmailVerified==true,store.pairID != nil else {stop();return}
+        if !store.enabled("voiceNotes") {cancelNote();notePlayer?.stop()}
+        guard store.enabled("walkie") else {if reception {stop()};return}
         if UserDefaults.standard.bool(forKey:key),!reception,active {startReception()}
         if relay && !store.enabled("walkieRelay") {setRelay(false)}
     }
@@ -174,6 +177,7 @@ final class NativeAMRAudio {
         call?.delete();call=nil;sentCandidates.forEach {$0.delete()};sentCandidates=[];localIce=[];remoteIce=[];seenIce=[];remoteSet=false;published=false;settingRemote=false;opening=false;connected=false
         if talking {release()}
     }
+    func testSpeaker() {release();notePlayer?.stop();audio.testSpeaker()}
     func reconnect() {closePeer();lastDial = .distantPast;if reception {dial()}}
     private func begin() {
         let config=RTCConfiguration();config.sdpSemantics = .unifiedPlan

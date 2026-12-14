@@ -63,19 +63,24 @@ struct NativeShell: View {
     @EnvironmentObject var voice:NativeVoice
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("native-theme") private var theme="Rosa original"
+    @AppStorage("native-dock-style") private var dockStyle="wave"
+    @AppStorage("native-dock-motion") private var dockMotion="slide"
     @State private var screen:NativeScreen = .map
     @State private var more=false
     @State private var settings=false
     @State private var profile=false
     private var palette:NativePalette { .named(theme) }
-    private func select(_ screen:NativeScreen) {UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil);withAnimation(reduceMotion ? nil : .easeOut(duration:0.22)) {more=false;self.screen=screen}}
+    private var animation:Animation? {if reduceMotion || dockMotion=="none" {return nil};return dockMotion=="spring" ? .spring(response:0.45,dampingFraction:0.75) : .easeOut(duration:dockMotion=="fade" ? 0.18 : 0.3)}
+    private var dockScreens:[NativeScreen] {[.map,.find,.voice].filter {$0 != .voice || store.enabled("walkie") || store.enabled("voiceNotes")}}
+    private var activeIndex:Int {more ? dockScreens.count : dockScreens.firstIndex(of:screen) ?? dockScreens.count}
+    private func select(_ screen:NativeScreen) {UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil);withAnimation(animation) {more=false;self.screen=screen}}
     var body:some View {
         NavigationStack {
             ZStack {palette.bg.ignoresSafeArea();content}
             .navigationTitle(screen == .map ? "Nosotros" : screen.rawValue).navigationBarTitleDisplayMode(.inline)
             .toolbar {ToolbarItem(placement:.navigationBarTrailing) {Button {settings=true} label: {Image(systemName:"gearshape")}.accessibilityLabel("Ajustes")}}
             .safeAreaInset(edge:.bottom,spacing:0) {dock}
-            .overlay {if more {ZStack(alignment:.bottomTrailing) {Color.black.opacity(0.001).ignoresSafeArea().onTapGesture {withAnimation {more=false}};VStack(spacing:3) {ForEach([NativeScreen.history,.places,.photos],id:\.rawValue) {item in Button {select(item)} label:{Label(item.rawValue,systemImage:item.icon).frame(maxWidth:.infinity,alignment:.leading).padding(12).contentShape(Rectangle())}.foregroundStyle(screen==item ? palette.accent : .primary)};Button {more=false;profile=true} label:{Label("Perfil",systemImage:"person.crop.circle").frame(maxWidth:.infinity,alignment:.leading).padding(12)}}.padding(8).frame(width:238).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:25)).padding(.trailing,20).padding(.bottom,90).transition(.scale(scale:0.15,anchor:.bottomTrailing).combined(with:.opacity))}}}
+            .overlay {if more {ZStack(alignment:.bottomTrailing) {Color.black.opacity(0.001).ignoresSafeArea().onTapGesture {withAnimation(animation) {more=false}};VStack(spacing:3) {ForEach([NativeScreen.history,.places,.photos],id:\.rawValue) {item in Button {select(item)} label:{Label(item.rawValue,systemImage:item.icon).frame(maxWidth:.infinity,alignment:.leading).padding(12).contentShape(Rectangle())}.foregroundStyle(screen==item ? palette.accent : .primary)};Button {more=false;profile=true} label:{Label("Perfil",systemImage:"person.crop.circle").frame(maxWidth:.infinity,alignment:.leading).padding(12)}}.padding(8).frame(width:238).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:25)).padding(.trailing,20).padding(.bottom,90).transition(.scale(scale:0.15,anchor:.bottomTrailing).combined(with:.opacity))}}}
         }.tint(palette.accent).preferredColorScheme(.dark)
         .sheet(isPresented:$settings) {NativeSettings(profile:false)}
         .sheet(isPresented:$profile) {NativeSettings(profile:true)}
@@ -83,9 +88,9 @@ struct NativeShell: View {
         .alert("Encontrar teléfono",isPresented:$store.ringing) {Button("Detener sonido") {location.stopRing()}} message:{Text("Se solicitó hacer sonar este iPhone desde una cuenta autorizada.")}
     }
     @ViewBuilder private var content:some View {switch screen {case .map:NativeMapScreen();case .find:NativeFindScreen();case .voice:NativeVoiceScreen();case .history:NativeHistoryScreen();case .places:NativePlacesScreen();case .photos:NativePhotosScreen()}}
-    private var dock:some View {HStack(spacing:0) {ForEach([NativeScreen.map,.find,.voice].filter {$0 != .voice || store.enabled("walkie") || store.enabled("voiceNotes")},id:\.rawValue) {item in Button {select(item)} label:{VStack(spacing:3) {Image(systemName:item.icon).font(.system(size:18));Text(item.rawValue).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)}.frame(maxWidth:.infinity,minHeight:46).background(screen==item && !more ? palette.accent.opacity(0.17) : .clear,in:Capsule())}.foregroundStyle(screen==item ? palette.accent : .secondary)}
-        Button {UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil);withAnimation(reduceMotion ? nil : .easeOut(duration:0.25)) {more.toggle()}} label:{VStack(spacing:3) {Image(systemName:more ? "xmark" : "line.3.horizontal").font(.system(size:18));Text(more ? "Cerrar" : [NativeScreen.history,.places,.photos].contains(screen) ? screen.rawValue : "Más").font(.caption2).lineLimit(1).minimumScaleFactor(0.8)}.frame(maxWidth:.infinity,minHeight:46)}.foregroundStyle(more || [NativeScreen.history,.places,.photos].contains(screen) ? palette.accent : .secondary).accessibilityLabel(more ? "Cerrar Más" : "Más opciones")
-    }.padding(5).frame(maxWidth:320).background(.ultraThinMaterial,in:Capsule()).overlay(Capsule().stroke(Color.primary.opacity(0.13))).padding(.horizontal,16).padding(.vertical,8)}
+    private var dock:some View {HStack(spacing:0) {ForEach(dockScreens,id:\.rawValue) {item in Button {select(item)} label:{VStack(spacing:3) {Image(systemName:item.icon).font(.system(size:18)).offset(y:screen==item && !more && dockStyle=="notch" ? -10 : 0);Text(item.rawValue).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)}.frame(maxWidth:.infinity,minHeight:46)}.foregroundStyle(screen==item ? palette.accent : .secondary)}
+        Button {UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil);withAnimation(animation) {more.toggle()}} label:{VStack(spacing:3) {Image(systemName:more ? "xmark" : "line.3.horizontal").font(.system(size:18)).offset(y:activeIndex==dockScreens.count && dockStyle=="notch" ? -10 : 0);Text(more ? "Cerrar" : [NativeScreen.history,.places,.photos].contains(screen) ? screen.rawValue : "Más").font(.caption2).lineLimit(1).minimumScaleFactor(0.8)}.frame(maxWidth:.infinity,minHeight:46)}.foregroundStyle(more || [NativeScreen.history,.places,.photos].contains(screen) ? palette.accent : .secondary).accessibilityLabel(more ? "Cerrar Más" : "Más opciones")
+    }.padding(5).frame(maxWidth:320).background {NativeDockChrome(ratio:(CGFloat(activeIndex)+0.5)/CGFloat(dockScreens.count+1),style:dockStyle,accent:palette.accent).id(dockMotion=="fade" ? String(activeIndex) : "stable").transition(.opacity)}.padding(.horizontal,16).padding(.vertical,8)}
 }
 struct NativeMapScreen: View {
     @EnvironmentObject var store:NativeStore;@EnvironmentObject var location:NativeLocation
@@ -132,19 +137,47 @@ struct NativeFindScreen:View {
 }
 struct NativeVoiceScreen:View {
     @EnvironmentObject var store:NativeStore;@EnvironmentObject var voice:NativeVoice
+    @Environment(\.scenePhase) private var phase
     @State private var mode=0
     @State private var held=false
     @State private var openMic=false
+    @State private var options=false
     var body:some View {VStack(spacing:18) {Picker("Voz",selection:$mode) {Text("En directo").tag(0);Text("Notas de voz").tag(1)}.pickerStyle(.segmented)
         if mode==0 {direct} else {notes}
-    }.padding(20).onDisappear {voice.release();held=false;openMic=false;voice.cancelNote()}}
-    private var direct:some View {VStack(spacing:18) {if store.enabled("walkie") {Toggle("Recepción",isOn:Binding(get:{voice.reception},set:{voice.setReception($0)})).nativeGlass();Text(voice.status).font(.subheadline).foregroundStyle(voice.connected || voice.relayReady ? Color.accentColor : .secondary);Spacer(minLength:8)
-        ZStack {Circle().fill(Color.accentColor.opacity(0.08)).frame(width:242,height:242);Circle().fill(Color.accentColor.opacity(voice.talking ? 1 : 0.75)).frame(width:206,height:206);Image(systemName:voice.talking ? "waveform" : "mic.fill").font(.system(size:64)).foregroundStyle(.black.opacity(0.85))}.contentShape(Circle()).gesture(DragGesture(minimumDistance:0).onChanged {_ in if !held {held=true;voice.press()}}.onEnded {_ in held=false;voice.release()}).accessibilityLabel("Mantén pulsado para hablar").accessibilityAddTraits(.isButton).accessibilityAction {if voice.talking {voice.release()} else {voice.press()}}
-        Spacer(minLength:8);Text("Mantén pulsado para hablar").font(.title3.bold());Toggle("Micrófono abierto",isOn:$openMic).onChange(of:openMic) {if $0 {voice.press()} else {voice.release()}};if store.enabled("walkieRelay") {Toggle("Redes difíciles",isOn:Binding(get:{voice.relay},set:{voice.setRelay($0)}))};Button("Reconectar") {voice.reconnect()};Text("Recepción en directo con la app abierta. Al salir se apaga el micrófono; iOS puede suspender la recepción en segundo plano.").font(.footnote).foregroundStyle(.secondary)
-    } else {ContentUnavailableNative(icon:"mic.slash",title:"Walkie desactivado",detail:"El administrador puede habilitarlo desde Funciones.")}}}
+    }.padding(20).onDisappear {voice.release();held=false;openMic=false;voice.cancelNote()}.onChange(of:phase) {if $0 != .active {held=false;openMic=false}}.onChange(of:voice.talking) {if !$0 {openMic=false}}}
+    private var direct:some View {
+        GeometryReader {geometry in
+            if store.enabled("walkie") {
+                VStack(spacing:10) {
+                    Toggle("Recepción",isOn:Binding(get:{voice.reception},set:{voice.setReception($0)})).nativeGlass()
+                    Text(voice.status).font(.caption).foregroundStyle(voice.connected || voice.relayReady ? Color.accentColor : Color.secondary).lineLimit(2)
+                    Spacer(minLength:0)
+                    let size=max(96,min(208,geometry.size.height*0.42))
+                    ZStack {
+                        Circle().fill(Color.accentColor.opacity(0.08))
+                        Circle().fill(Color.accentColor.opacity(voice.talking ? 1 : 0.75)).padding(14)
+                        Image(systemName:voice.talking ? "waveform" : "mic.fill").font(.system(size:size*0.28)).foregroundStyle(Color.black.opacity(0.85))
+                    }.frame(width:size,height:size).contentShape(Circle())
+                    .gesture(DragGesture(minimumDistance:0).onChanged {_ in if !held {held=true;voice.press()}}.onEnded {_ in held=false;voice.release()})
+                    .accessibilityLabel("Mantén pulsado para hablar").accessibilityAddTraits(.isButton)
+                    .accessibilityAction {if voice.talking {voice.release()} else {voice.press()}}
+                    Spacer(minLength:0)
+                    Text("Mantén pulsado para hablar").font(.headline).minimumScaleFactor(0.8).lineLimit(1)
+                    Button("Opciones de voz") {options=true}
+                }
+            } else {ContentUnavailableNative(icon:"mic.slash",title:"Walkie desactivado",detail:"El administrador puede habilitarlo desde Funciones.")}
+        }.sheet(isPresented:$options) {
+            NavigationStack {Form {
+                Section("Micrófono") {Toggle("Micrófono abierto",isOn:$openMic).onChange(of:openMic) {if $0 {voice.press()} else {voice.release()}}}
+                if store.enabled("walkieRelay") {Section("Conexión") {Toggle("Redes difíciles",isOn:Binding(get:{voice.relay},set:{voice.setRelay($0)}));Text("Actívalo en ambos teléfonos si la red bloquea el canal directo.").font(.footnote)}}
+                Section {Button("Reconectar") {voice.reconnect()};Button("Probar altavoz") {voice.testSpeaker()}}
+                Section {Text("Recepción en directo con la app abierta. Al salir se apaga el micrófono; iOS puede suspender la recepción en segundo plano.").font(.footnote).foregroundStyle(.secondary)}
+            }.navigationTitle("Opciones de voz").toolbar {Button("Listo") {options=false}}}
+        }
+    }
     private var notes:some View {ScrollView {VStack(alignment:.leading,spacing:16) {if store.enabled("voiceNotes") {Button(voice.recordingNote ? "Enviar nota" : "Grabar nota de voz") {if voice.recordingNote {voice.finishNote()} else {voice.startNote()}}.buttonStyle(.borderedProminent);if voice.recordingNote {Label("Grabando · máximo 30 segundos",systemImage:"record.circle").foregroundStyle(.red);Button("Cancelar",role:.destructive) {voice.cancelNote()}}
         ForEach(voice.drafts) {draft in HStack {Label("Borrador · \(draft.duration/1000) s",systemImage:"clock");Spacer();Button("Reintentar") {Task {await voice.sendDraft(draft)}};Button("Descartar",role:.destructive) {voice.discard(draft)}}.nativeGlass()}
-        ForEach(store.notes) {note in Button {voice.playNote(note)} label:{HStack {Image(systemName:"play.circle.fill").font(.title2);Text(note.data["uid"] as? String==store.uid ? "Tu nota de voz" : "Nota de tu pareja");Spacer();Text("\((note.data["durationMs"] as? NSNumber)?.int64Value ?? 0)/1000 s").font(.caption)}}.nativeGlass()}
+        ForEach(store.notes) {note in Button {voice.playNote(note)} label:{HStack {Image(systemName:"play.circle.fill").font(.title2);Text(note.data["uid"] as? String==store.uid ? "Tu nota de voz" : "Nota de tu pareja");Spacer();Text("\(((note.data["durationMs"] as? NSNumber)?.int64Value ?? 0)/1000) s").font(.caption)}}.nativeGlass()}
         if store.notes.isEmpty {Text("Aquí aparecerán sus notas de voz.").foregroundStyle(.secondary)}
     } else {ContentUnavailableNative(icon:"waveform.slash",title:"Notas desactivadas",detail:"Actívalas desde Administración → Funciones.")}}}}
 }

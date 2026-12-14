@@ -30,6 +30,7 @@ jobs:
           swift test --package-path ios
           brew install autoconf automake libtool
           bash ios/scripts/build-codec.sh
+          xcrun swift ios/scripts/app-icon.swift
           python3 ios/scripts/project.py
       - name: Sincronizar versión con Android
         id: version
