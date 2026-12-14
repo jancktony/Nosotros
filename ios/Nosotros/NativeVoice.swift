@@ -19,7 +19,9 @@ final class NativeAMRAudio {
     private var playingStream: UInt32?
     private var queuedFrames=0
     private var epoch=UUID()
-    private let format=AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:8000,channels:1,interleaved:false)!
+    // El formato se crea solo al transmitir; algunos iPhone no exponen el motor
+    // de audio durante el arranque y no debemos cerrar la aplicación por eso.
+    private lazy var format: AVAudioFormat = AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:8000,channels:1,interleaved:false)!
     private static let sizes=[13,14,16,18,20,21,27,32,6,0,0,0,0,0,0,1]
     private func session() throws {let session=AVAudioSession.sharedInstance();try session.setCategory(.playAndRecord,mode:.voiceChat,options:[.defaultToSpeaker,.allowBluetooth]);try session.setActive(true)}
     func start(send: @escaping (Data)->Void,failure: @escaping ()->Void) throws {
@@ -102,7 +104,7 @@ final class NativeAMRAudio {
     @Published var drafts: [NoteDraft]=[]
     struct NoteDraft: Identifiable {let id:String;let url:URL;let duration:Int64}
     private weak var store: NativeStore?
-    private let factory: RTCPeerConnectionFactory
+    private lazy var factory: RTCPeerConnectionFactory = { RTCInitializeSSL(); return RTCPeerConnectionFactory() }()
     private var pc: RTCPeerConnection?
     private var channel: RTCDataChannel?
     private var call: DocumentReference?
@@ -128,7 +130,7 @@ final class NativeAMRAudio {
     private var notePlayer: AVAudioPlayer?
     private var interruption: NSObjectProtocol?
     private var active=true
-    override init() {RTCInitializeSSL();factory=RTCPeerConnectionFactory();super.init();interruption=NotificationCenter.default.addObserver(forName:AVAudioSession.interruptionNotification,object:nil,queue:.main) { [weak self] _ in Task { @MainActor in self?.release();self?.cancelNote();self?.audio.close();self?.notePlayer?.stop() } }}
+    override init() {super.init();interruption=NotificationCenter.default.addObserver(forName:AVAudioSession.interruptionNotification,object:nil,queue:.main) { [weak self] _ in Task { @MainActor in self?.release();self?.cancelNote();self?.audio.close();self?.notePlayer?.stop() } }}
     private var now: Date {Date().addingTimeInterval(clockOffset)}
     private var root: DocumentReference? {store?.root}
     private var actor: String {store?.uid ?? ""}
