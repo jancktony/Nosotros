@@ -1,45 +1,32 @@
 import SwiftUI
+import FirebaseCore
+import FirebaseFirestore
 
 @main
+@MainActor
 struct NosotrosApp: App {
+    @StateObject private var store:NativeStore
+    @StateObject private var location=NativeLocation()
+    @StateObject private var voice=NativeVoice()
     @Environment(\.scenePhase) private var phase
-    var body: some Scene {
-        WindowGroup {
-            ZStack {
-                CompanionView()
-                if phase != .active {
-                    Color(red: 0.055, green: 0.09, blue: 0.12).ignoresSafeArea()
-                    Label("Tu espacio privado", systemImage: "lock.fill").foregroundStyle(.white)
-                }
-            }.preferredColorScheme(.dark)
+    init() {
+        FirebaseApp.configure()
+        let settings=FirestoreSettings();settings.cacheSettings=MemoryCacheSettings();Firestore.firestore().settings=settings
+        _store=StateObject(wrappedValue:NativeStore())
+    }
+    var body:some Scene {WindowGroup {
+        ZStack {
+            Group {if store.user != nil,store.ready {if store.pairID != nil {NativeShell()} else {NativePairing()}} else {NativeLogin()}}
+                .environmentObject(store).environmentObject(location).environmentObject(voice)
+            if phase == .inactive {Color.black.ignoresSafeArea();Label("Tu espacio privado",systemImage:"lock.fill").foregroundStyle(.white)}
+        }.preferredColorScheme(.dark).tint(NativePalette.named(UserDefaults.standard.string(forKey:"native-theme") ?? "Rosa original").accent)
+        .onAppear {
+            store.onSessionLost={location.stop();voice.stop()}
+            store.onPairChanged={location.connect(store);voice.configure(store)}
+            store.onRemoteEvent={location.notify($0)}
+            store.onRemoteRing={voice.release();location.ring()}
         }
-    }
-}
-
-struct CompanionView: View {
-    @StateObject private var browser = BrowserModel()
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                PanelWeb(model: browser)
-                if browser.loading { ProgressView().padding(20).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16)) }
-                if let error = browser.error {
-                    VStack(spacing: 16) {
-                        Image(systemName: "wifi.slash").font(.largeTitle)
-                        Text(error).multilineTextAlignment(.center)
-                        Button("Volver a intentar") { browser.reload() }.buttonStyle(.borderedProminent)
-                    }.padding(25).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
-                }
-            }
-            .navigationTitle("Nosotros").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) { Button { browser.reload() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Recargar panel") }
-                ToolbarItem(placement: .navigationBarTrailing) { Link(destination: PanelPolicy.url) { Image(systemName: "safari") }.accessibilityLabel("Abrir en Safari") }
-            }
-            .safeAreaInset(edge: .bottom) {
-                Text("Panel privado · Sin ubicación ni walkie en segundo plano en iOS")
-                    .font(.caption2).foregroundStyle(.secondary).padding(8).frame(maxWidth: .infinity).background(.ultraThinMaterial)
-            }
-        }.tint(Color(red: 0.63, green: 0.89, blue: 0.81))
-    }
+        .onChange(of:phase) {value in location.phase(value == .active);voice.phase(value == .active)}
+        .alert("Nosotros",isPresented:Binding(get:{!store.error.isEmpty && store.user==nil},set:{if !$0 {store.error=""}})) {Button("Aceptar") {store.error=""}} message:{Text(store.error)}
+    }}
 }

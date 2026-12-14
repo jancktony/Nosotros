@@ -1,0 +1,10 @@
+import XCTest
+@testable import NativeContracts
+final class ContractsTests: XCTestCase {
+    func testPrivateVerifiedAddressAllowlist() { XCTAssertTrue(NativeContract.allowed(" JANCKTONI@GMAIL.COM ")); XCTAssertFalse(NativeContract.allowed("other@gmail.com")); XCTAssertFalse(NativeContract.allowed(nil)) }
+    func testFlagsDoNotElevatePartner() { XCTAssertFalse(NativeContract.feature("walkie",flags:[:],admin:true)); XCTAssertFalse(NativeContract.feature("mapTogether",flags:[:],admin:false)); XCTAssertTrue(NativeContract.feature("walkie",flags:["walkie":"admin"],admin:true)); XCTAssertFalse(NativeContract.feature("walkie",flags:["walkie":"admin"],admin:false)) }
+    func testExactPlaceNameAndLegacyFallback() { XCTAssertEqual(NativeContract.placeName(address:" Calle 56 #42-19 ",city:"Barranquilla",fallback:"Casa"),"Calle 56 #42-19, Barranquilla"); XCTAssertEqual(NativeContract.placeName(address:"",city:"",fallback:"Casa"),"Casa") }
+    func testLocationMustBeRealAndFresh() { let now=Date(); XCTAssertTrue(NativeContract.validFix(lat:11,lng:-74,accuracy:8,at:now,now:now)); XCTAssertFalse(NativeContract.validFix(lat:.nan,lng:0,accuracy:8,at:now)); XCTAssertFalse(NativeContract.validFix(lat:11,lng:-74,accuracy:0,at:now)); XCTAssertFalse(NativeContract.validFix(lat:11,lng:-74,accuracy:8,at:now.addingTimeInterval(-31))) }
+    func testWireMatchesAndroidBigEndianFixture() { let p=NativeContract.packet(stream:0x01020304,sequence:5,frames:[Data([0x2c,1])])!; XCTAssertEqual(Array(p),[1,2,3,4,0,0,0,5,1,2,44,1]); XCTAssertEqual(NativeContract.frames(p)?.2,[Data([44,1])]); XCTAssertEqual(NativeContract.unbundle(NativeContract.bundle([p,p])!),[p,p]) }
+    func testCorruptOrUnboundedAudioRejected() { XCTAssertNil(NativeContract.frames(Data(repeating:0,count:500))); XCTAssertNil(NativeContract.packet(stream:0,sequence:0,frames:[])); XCTAssertNil(NativeContract.frames(Data([0,0,0,0,128,0,0,0,1,1,1]))); XCTAssertNil(NativeContract.unbundle(Data([255,255,0]))); let p=NativeContract.packet(stream:1,sequence:0,frames:[Data([1])])!; XCTAssertNil(NativeContract.bundle(Array(repeating:p,count:11))); XCTAssertNil(NativeContract.frames(p+Data([1]))) }
+}
