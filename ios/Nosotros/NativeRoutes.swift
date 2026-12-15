@@ -7,7 +7,8 @@ struct NativeDestinationScreen:View {
     @EnvironmentObject var location:NativeLocation
     @Environment(\.dismiss) var dismiss
     @StateObject private var navigation=NativeNavigation()
-    @State private var shared=false,arrived=false
+    @State private var shared=false
+    @State private var arrived=false
     private var origin:CLLocationCoordinate2D? {location.current?.coordinate ?? store.me.flatMap {$0.hasLocation ? $0.coordinate : nil}}
     var body:some View {NavigationStack {VStack(spacing:12) {
         NativeMap(members:store.members,places:[place],together:false,threeD:true,satellite:false,route:navigation.route?.route).frame(minHeight:220)
