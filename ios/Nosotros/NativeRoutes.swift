@@ -11,7 +11,7 @@ struct NativeDestinationScreen:View {
     @State private var arrived=false
     private var origin:CLLocationCoordinate2D? {location.current?.coordinate ?? store.me.flatMap {$0.hasLocation ? $0.coordinate : nil}}
     var body:some View {NavigationStack {VStack(spacing:12) {
-        NativeMap(members:store.members,places:[place],together:false,threeD:true,satellite:false,route:navigation.route?.route).frame(minHeight:220)
+        NativeMap(members:store.activeMembers,places:[place],together:false,threeD:true,satellite:false,route:navigation.route?.route).frame(minHeight:220)
         if let route=navigation.route {HStack {Text("\(route.minutes) min").bold();Spacer();Text(route.distance);Spacer();Text(Date().addingTimeInterval(route.route.expectedTravelTime),style:.time)}.padding(.horizontal)
             if store.enabled("sharedTrips") {Button(shared ? "Dejar de compartir llegada" : "Compartir llegada") {store.perform {if shared {try await store.stopJourney()} else {try await store.shareJourney(name:place.title,coordinate:place.coordinate,eta:route.route.expectedTravelTime)};shared.toggle()}}}
             List {ForEach(Array(route.route.steps.filter {!$0.instructions.isEmpty}.enumerated()),id:\.offset) {index,step in Label(step.instructions,systemImage:index==navigation.step ? "arrow.triangle.turn.up.right.diamond.fill" : "arrow.turn.up.right").foregroundStyle(index==navigation.step ? Color.accentColor : Color.primary)}}

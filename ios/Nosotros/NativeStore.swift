@@ -66,8 +66,16 @@ struct NativeFeature: Identifiable {
     var uid: String { user?.uid ?? "" }
     var isAdmin: Bool { !uid.isEmpty && pair["admin"] as? String == uid }
     var flags: [String:String] { pair["featureFlags"] as? [String:String] ?? [:] }
-    var me: NativeMember? { members.first { $0.id == uid } }
-    var partner: NativeMember? { members.first { $0.id != uid } }
+    var pairMemberIDs: [String] { pair["members"] as? [String] ?? [] }
+    var activeMembers: [NativeMember] {
+        let ids=Set(pairMemberIDs)
+        return members.filter { ids.contains($0.id) }
+    }
+    var me: NativeMember? { activeMembers.first { $0.id == uid } }
+    var partner: NativeMember? {
+        guard pairMemberIDs.contains(uid),let id=pairMemberIDs.first(where:{$0 != uid}) else{return nil}
+        return members.first { $0.id == id }
+    }
     var root: DocumentReference? { pairID.map {db.collection("pairs").document($0)} }
     var since: Date? { (pair["since"] as? NSNumber).map {Date(timeIntervalSince1970:$0.doubleValue/1000)} }
     func enabled(_ key: String) -> Bool { NativeContract.feature(key,flags:flags,admin:isAdmin) }

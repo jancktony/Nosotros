@@ -106,7 +106,7 @@ struct NativeMapScreen: View {
     @State private var collapsed=false
     @State private var search=false
     var body:some View {ZStack(alignment:.bottom) {
-        NativeMap(members:store.members,places:store.places,together:store.enabled("mapTogether"),threeD:threeD && store.enabled("map3d"),satellite:satellite,focus:navigation.focus,route:navigation.route?.route,onGesture:{collapsed=true}).ignoresSafeArea(edges:.top)
+        NativeMap(members:store.activeMembers,places:store.places,together:store.enabled("mapTogether"),threeD:threeD && store.enabled("map3d"),satellite:satellite,focus:navigation.focus,route:navigation.route?.route,onGesture:{collapsed=true}).ignoresSafeArea(edges:.top)
         VStack {HStack(spacing:8) {NativeAvatar(member:store.me);NativeAvatar(member:store.partner);Text(distance).font(.caption).padding(8).background(.ultraThinMaterial,in:Capsule());Spacer()}.padding(.horizontal,18)
             if let date=store.since {VStack(spacing:0) {Text("Juntos desde").font(.caption);Text("\(max(0,Calendar.current.dateComponents([.day],from:date,to:Date()).day ?? 0)) días").font(.title2.bold())}.padding(.horizontal,25).padding(.vertical,9).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:23)).overlay(RoundedRectangle(cornerRadius:23).stroke(.tint,lineWidth:2))}
             Spacer()
@@ -199,7 +199,7 @@ struct NativeHistoryScreen:View {
     var body:some View {List {Picker("Historial",selection:$section) {Text("Lugares").tag(0);Text("Trayectos").tag(1);Text("Estancias").tag(2)}.pickerStyle(.segmented)
         let records=section==0 ? store.events.filter {["arrive","leave"].contains($0.data["type"] as? String ?? "")} : section==1 ? store.trips : store.visits
         if records.isEmpty {Text("Todavía no hay registros en esta sección.").foregroundStyle(.secondary)}
-        ForEach(records) {r in VStack(alignment:.leading,spacing:5) {let who=store.members.first {$0.id==r.data["uid"] as? String}?.name ?? "Tu pareja"
+        ForEach(records) {r in VStack(alignment:.leading,spacing:5) {let who=store.activeMembers.first {$0.id==r.data["uid"] as? String}?.name ?? "Tu pareja"
             if section==0 {Text("\(who) \(r.data["type"] as? String=="arrive" ? "llegó a" : "salió de") \(r.data["placeName"] as? String ?? "un lugar")");Text(NativeDate.text(r.data["at"])).font(.caption).foregroundStyle(.secondary)}
             else if section==1 {NavigationLink {NativeTripDetail(record:r)} label:{Label("Ver ruta",systemImage:"map")};Text("\(who) · \(r.data["mode"] as? String ?? "Trayecto")");Text("\(r.data["from"] as? String ?? "Inicio") → \(r.data["to"] as? String ?? "Destino")").font(.subheadline);Text("\(NativeDate.text(r.data["start"])) · \(Int((r.data["distanceM"] as? NSNumber)?.doubleValue ?? 0)) m").font(.caption).foregroundStyle(.secondary)}
             else {Text(r.data["placeName"] as? String ?? "Lugar");Text("\(who) · \(NativeDate.text(r.data["start"]))").font(.caption).foregroundStyle(.secondary)}
