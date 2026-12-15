@@ -11,7 +11,7 @@ for path in sorted((root/'Nosotros').glob('*')):
  kind={'.swift':'sourcecode.swift','.mm':'sourcecode.cpp.objcpp','.h':'sourcecode.c.h','.plist':'text.plist.xml'}[path.suffix]
  ref=obj(path.name,f'isa = PBXFileReference; lastKnownFileType = {kind}; path = {q(path.name)}; sourceTree = "<group>";');file_ids.append(ref)
  if path.suffix in ['.swift','.mm']:source_ids.append(obj('build-'+path.name,f'isa = PBXBuildFile; fileRef = {ref};'))
-products=[];package_refs=[];frameworks=[]
+products=[];package_refs=[];frameworks=[];embedded_frameworks=[]
 testproduct=obj('testproduct','isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NativeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR;')
 testfile=obj('testfile','isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/NativeSmokeTests.swift; sourceTree = "<group>";')
 testbuild=obj('testbuild',f'isa = PBXBuildFile; fileRef = {testfile};')
@@ -23,6 +23,8 @@ for name,url,version in [('firebase','https://github.com/firebase/firebase-ios-s
  for product in (['FirebaseCore','FirebaseAuth','FirebaseFirestore'] if name=='firebase' else ['WebRTC']):
   p=obj(product,f'isa = XCSwiftPackageProductDependency; package = {ref}; productName = {product};');products.append(p)
   frameworks.append(obj('link-'+product,f'isa = PBXBuildFile; productRef = {p};'))
+  if product=='WebRTC':
+   embedded_frameworks.append(obj('embed-'+product,f'isa = PBXBuildFile; productRef = {p}; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }};'))
 resources=[]
 for name,path in [('GoogleService-Info.plist','GoogleService-Info.plist'),('Licencias','Vendor/licenses'),('Assets','Nosotros/Assets.xcassets')]:
  ref=obj(name,f'isa = PBXFileReference; lastKnownFileType = {"folder" if name=="Licencias" else "folder.assetcatalog" if name=="Assets" else "text.plist.xml"}; path = {q(path)}; sourceTree = "<group>";')
@@ -33,10 +35,11 @@ productgroup=obj('products',f'isa = PBXGroup; children = ({app},{testproduct}); 
 main=obj('main',f'isa = PBXGroup; children = ({appgroup},{testfile},{ident("GoogleService-Info.plist")},{ident("Licencias")},{ident("Assets")},{productgroup}); sourceTree = "<group>";')
 sources=obj('sources',f'isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({",".join(source_ids)}); runOnlyForDeploymentPostprocessing = 0;')
 framework=obj('frameworks',f'isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ({",".join(frameworks)}); runOnlyForDeploymentPostprocessing = 0;')
+embedframeworks=obj('embed-frameworks',f'isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 10; files = ({",".join(embedded_frameworks)}); name = "Embed Frameworks"; runOnlyForDeploymentPostprocessing = 0;')
 resource=obj('resources',f'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({",".join(resources)}); runOnlyForDeploymentPostprocessing = 0;')
 configs=[];projectconfigs=[]
 for mode in ['Debug','Release']:
- settings={'PRODUCT_BUNDLE_IDENTIFIER':'com.jancktony.nosotros.ios','PRODUCT_NAME':'$(TARGET_NAME)','INFOPLIST_FILE':'Nosotros/Info.plist','IPHONEOS_DEPLOYMENT_TARGET':'16.0','SWIFT_VERSION':'5.0','SWIFT_ACTIVE_COMPILATION_CONDITIONS':'DEBUG' if mode=='Debug' else '','TARGETED_DEVICE_FAMILY':'1,2','CODE_SIGN_STYLE':'Manual','SWIFT_OBJC_BRIDGING_HEADER':'Nosotros/AMRBridge.h','HEADER_SEARCH_PATHS':'$(PROJECT_DIR)/Vendor/include','LIBRARY_SEARCH_PATHS':'$(PROJECT_DIR)/Vendor/lib/$(PLATFORM_NAME)','OTHER_LDFLAGS':'$(inherited) -lopencore-amrnb -lc++','SWIFT_OPTIMIZATION_LEVEL':'-Onone' if mode=='Debug' else '-O','ASSETCATALOG_COMPILER_APPICON_NAME':'AppIcon','ENABLE_BITCODE':'NO','CLANG_CXX_LANGUAGE_STANDARD':'c++17'}
+ settings={'PRODUCT_BUNDLE_IDENTIFIER':'com.jancktony.nosotros.ios','PRODUCT_NAME':'$(TARGET_NAME)','INFOPLIST_FILE':'Nosotros/Info.plist','IPHONEOS_DEPLOYMENT_TARGET':'16.0','SWIFT_VERSION':'5.0','SWIFT_ACTIVE_COMPILATION_CONDITIONS':'DEBUG' if mode=='Debug' else '','TARGETED_DEVICE_FAMILY':'1,2','CODE_SIGN_STYLE':'Manual','SWIFT_OBJC_BRIDGING_HEADER':'Nosotros/AMRBridge.h','HEADER_SEARCH_PATHS':'$(PROJECT_DIR)/Vendor/include','LIBRARY_SEARCH_PATHS':'$(PROJECT_DIR)/Vendor/lib/$(PLATFORM_NAME)','OTHER_LDFLAGS':'$(inherited) -lopencore-amrnb -lc++','LD_RUNPATH_SEARCH_PATHS':'$(inherited) @executable_path/Frameworks @loader_path/Frameworks','SWIFT_OPTIMIZATION_LEVEL':'-Onone' if mode=='Debug' else '-O','ASSETCATALOG_COMPILER_APPICON_NAME':'AppIcon','ENABLE_BITCODE':'NO','CLANG_CXX_LANGUAGE_STANDARD':'c++17'}
  configs.append(obj('target-'+mode,f'isa = XCBuildConfiguration; name = {mode}; buildSettings = {{'+''.join(f'{k} = {q(v)};' for k,v in settings.items())+'};'))
  projectconfigs.append(obj('project-'+mode,f'isa = XCBuildConfiguration; name = {mode}; buildSettings = {{SDKROOT = iphoneos; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; IPHONEOS_DEPLOYMENT_TARGET = 16.0; }};'))
 targetconfigs=obj('targetconfigs',f'isa = XCConfigurationList; buildConfigurations = ({",".join(configs)}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
@@ -51,7 +54,7 @@ dependency=obj('testdependency',f'isa = PBXTargetDependency; target = 0000000000
 testtarget=obj('testtarget',f'isa = PBXNativeTarget; buildConfigurationList = {testconfigs}; buildPhases = ({testsources},{testframeworks},{testresources}); buildRules = (); dependencies = ({dependency}); name = NativeUITests; productName = NativeUITests; productReference = {testproduct}; productType = "com.apple.product-type.bundle.ui-testing";')
 # Retain the original target identifier used by the shared scheme.
 target='000000000000000000000041'
-items.append(f'{target} = {{isa = PBXNativeTarget; buildConfigurationList = {targetconfigs}; buildPhases = ({sources},{framework},{resource}); buildRules = (); dependencies = (); name = Nosotros; productName = Nosotros; productReference = {app}; productType = "com.apple.product-type.application"; packageProductDependencies = ({",".join(products)}); }};')
+items.append(f'{target} = {{isa = PBXNativeTarget; buildConfigurationList = {targetconfigs}; buildPhases = ({sources},{framework},{embedframeworks},{resource}); buildRules = (); dependencies = (); name = Nosotros; productName = Nosotros; productReference = {app}; productType = "com.apple.product-type.application"; packageProductDependencies = ({",".join(products)}); }};')
 project=obj('project',f'isa = PBXProject; attributes = {{ LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; }}; buildConfigurationList = {projconfigs}; compatibilityVersion = "Xcode 14.0"; developmentRegion = es; hasScannedForEncodings = 0; knownRegions = (es,Base); mainGroup = {main}; productRefGroup = {productgroup}; projectDirPath = ""; projectRoot = ""; targets = ({target},{testtarget}); packageReferences = ({",".join(package_refs)});')
 (root/'Nosotros.xcodeproj/project.pbxproj').write_text('// !$*UTF8*$!\n{archiveVersion = 1; classes = {}; objectVersion = 56; objects = {\n'+'\n'.join(items)+f'\n}}; rootObject = {project};}}\n')
 
