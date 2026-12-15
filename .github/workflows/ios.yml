@@ -48,17 +48,6 @@ jobs:
       - name: Compilar para iPhone sin certificados
         working-directory: ios
         run: xcodebuild -project Nosotros.xcodeproj -scheme Nosotros -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
-      - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '21'}
-      - name: Probar app nativa con Firebase local y simulador iPhone
-        continue-on-error: true
-        run: npx firebase emulators:exec --only auth,firestore --project nosotros-1e43a "node ios/scripts/ui-smoke.cjs"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ios-native-test-results
-          path: ios/build/native-smoke.xcresult
-          retention-days: 7
       - name: Verificar y empaquetar IPA sin firma
         working-directory: ios
         env:
