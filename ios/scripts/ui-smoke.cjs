@@ -16,7 +16,10 @@ const {spawnSync,execFileSync}=require('node:child_process');
  await pair.collection('photos').doc('fixture').set({uid:b.uid,at:now,caption:'Recuerdo de prueba',thumb:png,lat:0,lng:0});
  await pair.collection('photos').doc('fixture').collection('full').doc('img').set({img:png});
  const devices=JSON.parse(execFileSync('xcrun',['simctl','list','devices','available','-j'],{encoding:'utf8'}));const iphones=Object.values(devices.devices).flat().filter(d=>d.isAvailable&&d.name.startsWith('iPhone'));const phone=iphones.find(d=>d.name==='iPhone 16')||iphones[0];if(!phone)throw Error('No hay simulador iPhone disponible');
- const args=['-project','ios/Nosotros.xcodeproj','-scheme','NativeSmoke','-destination',`platform=iOS Simulator,id=${phone.udid}`,'-derivedDataPath','ios/build-simulator','-clonedSourcePackagesDirPath','ios/build/SourcePackages','-resultBundlePath','ios/build/native-smoke.xcresult','CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','test'];
+ // El runner puede ser Intel o Apple Silicon; alinear el simulador evita que
+ // Xcode reutilice módulos Firebase de una arquitectura distinta.
+ const simulatorArch=process.arch==='arm64'?'arm64':'x86_64';
+ const args=['-project','ios/Nosotros.xcodeproj','-scheme','NativeSmoke','-destination',`platform=iOS Simulator,id=${phone.udid}`,'-derivedDataPath','ios/build-simulator','-clonedSourcePackagesDirPath','ios/build/SourcePackages','-resultBundlePath','ios/build/native-smoke.xcresult',`ARCHS=${simulatorArch}`,'ONLY_ACTIVE_ARCH=YES','CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','test'];
  const test=spawnSync('xcodebuild',args,{stdio:'inherit',env:process.env});if(test.status!==0)throw Error('Falló la prueba de interfaz nativa');
  const member=await pair.collection('members').doc(a.uid).get();if(member.get('name')!=='Nombre iOS de prueba')throw Error('El perfil no llegó a Firestore');if(member.get('appVersion')!=='1.18.0')throw Error('iOS alteró el campo de prueba de APK Android');
  console.log('UI nativa: acceso privado, colecciones Android, fotos, rol y escritura de perfil verificados en emuladores locales.');
