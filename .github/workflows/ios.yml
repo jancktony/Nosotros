@@ -7,9 +7,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
-concurrency:
-  group: ios-candidatas
-  cancel-in-progress: false
 jobs:
   ios:
     # macos-14 tiene capacidad estable para las compilaciones sin firma.
