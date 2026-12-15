@@ -88,8 +88,8 @@ struct NativeShell: View {
             .safeAreaInset(edge:.bottom,spacing:0) {dock}
             .overlay {if more {ZStack(alignment:.bottomTrailing) {Color.black.opacity(0.001).ignoresSafeArea().onTapGesture {withAnimation(animation) {more=false}};VStack(spacing:3) {ForEach([NativeScreen.history,.places,.photos],id:\.rawValue) {item in Button {select(item)} label:{Label(item.rawValue,systemImage:item.icon).frame(maxWidth:.infinity,alignment:.leading).padding(12).contentShape(Rectangle())}.foregroundStyle(screen==item ? palette.accent : .primary)};Button {more=false;profile=true} label:{Label("Perfil",systemImage:"person.crop.circle").frame(maxWidth:.infinity,alignment:.leading).padding(12)}}.padding(8).frame(width:238).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:25)).padding(.trailing,20).padding(.bottom,90).transition(.scale(scale:0.15,anchor:.bottomTrailing).combined(with:.opacity))}}}
         }.tint(palette.accent).preferredColorScheme(.dark)
-        .sheet(isPresented:$settings) {NativeSettings(profile:false)}
-        .sheet(isPresented:$profile) {NativeSettings(profile:true)}
+        .sheet(isPresented:$settings) {NativeSettings(profile:false).presentationDetents([.large]).presentationDragIndicator(.visible)}
+        .sheet(isPresented:$profile) {NativeSettings(profile:true).presentationDetents([.large]).presentationDragIndicator(.visible)}
         .alert("Nosotros",isPresented:Binding(get:{!store.error.isEmpty},set:{if !$0 {store.error=""}})) {Button("Aceptar") {store.error=""}} message:{Text(store.error)}
         .alert("Encontrar teléfono",isPresented:$store.ringing) {Button("Detener sonido") {location.stopRing()}} message:{Text("Se solicitó hacer sonar este iPhone desde una cuenta autorizada.")}
     }
