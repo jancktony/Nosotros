@@ -12,7 +12,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   ios:
-    runs-on: macos-15
+    # macos-14 tiene capacidad estable para las compilaciones sin firma.
+    # El proyecto mantiene el deployment target compatible con ambos runners.
+    runs-on: macos-14
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
