@@ -1,0 +1,1 @@
+Corrección de ubicación en iPhone: el mapa y la ficha de Kelin ahora seleccionan únicamente las cuentas incluidas en la pareja activa. Se ignoran documentos antiguos de otros dispositivos que podían confundirse con el perfil de la pareja.

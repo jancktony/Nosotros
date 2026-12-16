@@ -16,3 +16,8 @@ node_modules/
 *.service-account.json
 
 ios/build/
+ios/Vendor/
+ios/GoogleService-Info.plist
+ios/.build/
+
+ios/Nosotros/Assets.xcassets/AppIcon.appiconset/AppIcon.png

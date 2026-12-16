@@ -1,18 +1,44 @@
-name: Compilar compañero iOS sin firma
+name: Compilar iOS nativo sin firma
 on:
   workflow_call:
+    secrets:
+      FIREBASE_SERVICE_ACCOUNT:
+        required: true
   workflow_dispatch:
 permissions:
   contents: write
-concurrency:
-  group: ios-candidatas
-  cancel-in-progress: false
 jobs:
   ios:
-    runs-on: macos-15
-    timeout-minutes: 20
+    runs-on: macos-15-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Comprobar sintaxis Swift antes de compilar dependencias
+        run: xcrun swiftc -frontend -parse ios/Nosotros/*.swift
+      - uses: actions/setup-node@v4
+        with: {node-version: '22', cache: npm}
+      - run: npm ci --no-audit --no-fund
+      - name: Restaurar caché de Xcode y codec AMR
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/build
+            ios/Vendor
+          key: ios-${{ runner.os }}-${{ hashFiles('ios/Package.resolved', 'ios/Nosotros.xcodeproj/project.pbxproj', 'ios/scripts/build-codec.sh') }}
+          restore-keys: ios-${{ runner.os }}-
+      - name: Preparar cliente Firebase iOS sin incluir credenciales de servidor
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node ios/scripts/firebase-config.cjs
+      - name: Pruebas de contratos nativos y codec compatible con Android
+        run: |
+          swift test --package-path ios
+          if [ ! -f ios/Vendor/lib/iphoneos/libopencore-amrnb.a ]; then
+            brew install autoconf automake libtool
+            bash ios/scripts/build-codec.sh
+          fi
+          xcrun swift ios/scripts/app-icon.swift
+          python3 ios/scripts/project.py
       - name: Sincronizar versión con Android
         id: version
         run: |
@@ -66,7 +92,7 @@ jobs:
           set -euo pipefail
           tag="v$VERSION"
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Nosotros $VERSION · pruebas privadas" --notes 'Candidata del dueño. IPA compañero del panel web SIN FIRMA; requiere firma y provisión válidas para instalarse. Sin ubicación ni walkie en segundo plano en iOS.' || gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Nosotros $VERSION · pruebas privadas" --notes 'Candidata privada: Android e iPhone nativo. IPA sin firma: necesita identidad y provisión válidas para instalarse. El dueño prueba antes de liberar. iOS aplica sus propias restricciones de segundo plano.' || gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null
           fi
           if [ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" != true ]; then
             echo 'Versión ya publicada: IPA disponible en artefactos; publicación conservada.'
