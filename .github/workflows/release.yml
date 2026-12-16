@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ (((((github.ref_name == 'feature/ios-nativo' || github.ref_name == 'feature/corregir-teclado-menu') || github.ref_name == 'feature/menu-flotante') || github.ref_name == 'fix/precision-lugares-1.17.1') || github.ref_name == 'feature/lugares-navegacion-1.17') || github.ref_name == 'fix/audio-bidireccional-1.16.1') || github.ref_name == 'feature/experiencia-completa-1.16' || github.ref_name == 'feature/experiencia-1.15.8' || github.ref_name == 'feature/calidad-1.15.9' }}
 permissions:
   contents: write
-  actions: read
+  actions: write
 jobs:
   ios:
     name: Preparar IPA de la misma revisión
@@ -109,6 +109,28 @@ jobs:
           done
       - if: steps.v.outputs.skip != '1'
         run: cp app/build/outputs/apk/release/app-release.apk Nosotros-${{ steps.v.outputs.tag }}.apk
+      - if: steps.v.outputs.skip != '1'
+        name: Retirar versiones anteriores después de compilar la candidata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -euo pipefail
+          current_ipa="Nosotros-iOS-${CURRENT_TAG#v}-sin-firma"
+          while IFS= read -r old; do
+            case "$old" in v[0-9]*) ;; *) continue ;; esac
+            [ "$old" = "$CURRENT_TAG" ] && continue
+            gh release delete "$old" --cleanup-tag --yes --repo "$GITHUB_REPOSITORY"
+          done < <(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | [.id, .name] | @tsv' |
+          while IFS=$'\t' read -r artifact_id artifact_name; do
+            case "$artifact_name" in
+              Nosotros-iOS-*-sin-firma|Nosotros-v*.apk|Nosotros-v*.ipa)
+                [ "$artifact_name" = "$current_ipa" ] && continue
+                gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id"
+                ;;
+            esac
+          done
       - if: steps.v.outputs.skip != '1'
         uses: softprops/action-gh-release@v2
         with:
